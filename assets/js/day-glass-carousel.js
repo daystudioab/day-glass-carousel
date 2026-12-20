@@ -1,0 +1,815 @@
+/*!
+ * DAY Glass Carousel v1.0.0
+ * Diagonal WebGL carousel with a glass exit effect.
+ * (c) DAY Studio AB – https://studioday.se
+ */
+(function () {
+  'use strict';
+
+  var DEG = Math.PI / 180;
+  var FORMATS = { '4:5': 0.8, '2:3': 2 / 3, '3:4': 0.75, '1:1': 1, '4:3': 4 / 3, '3:2': 1.5, '16:9': 16 / 9 };
+  var SIZES = { s: 0.2, m: 0.26, l: 0.34 };
+  var TONES = ['#D8D4CC', '#2C2E30', '#BDB7AC', '#E6E3DC', '#9C968C', '#CFC9BF', '#5E5A55', '#C4BDB2'];
+
+  var DEFAULTS = {
+    glass: { strength: 1, flare: 1, haze: 1 },
+    motion: { mode: 'step', speed: 1, playing: true },
+    layout: { scale: 1, gap: -8, tilt: 20, growth: 0.35, jitter: 1 },
+    stage: { floor: true, radius: 0 },
+    video: { max: 3, maxMobile: 1 },
+    font: 'Space Grotesk'
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* Helpers                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function hash(n) { var x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+  function num(v, d) { v = parseFloat(v); return isFinite(v) ? v : d; }
+
+  function merge(base, over) {
+    var out = {}, k;
+    for (k in base) out[k] = base[k];
+    if (over) for (k in over) {
+      if (over[k] && typeof over[k] === 'object' && !Array.isArray(over[k]) && base[k] && typeof base[k] === 'object') out[k] = merge(base[k], over[k]);
+      else if (over[k] !== undefined && over[k] !== null && over[k] !== '') out[k] = over[k];
+    }
+    return out;
+  }
+
+  function parseColor(str, fallback) {
+    var m;
+    str = (str || '').trim();
+    if ((m = str.match(/^#([0-9a-f]{3})$/i))) str = '#' + m[1].split('').map(function (c) { return c + c; }).join('');
+    if ((m = str.match(/^#([0-9a-f]{6})/i))) {
+      var n = parseInt(m[1], 16);
+      return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+    }
+    if ((m = str.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i))) return [m[1] / 255, m[2] / 255, m[3] / 255];
+    return fallback;
+  }
+
+  function luminance(hex) { var c = parseColor(hex, [0.5, 0.5, 0.5]); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+
+  function makeCanvas(w, h) {
+    var c = document.createElement('canvas');
+    c.width = Math.max(2, Math.round(w)); c.height = Math.max(2, Math.round(h));
+    return c;
+  }
+
+  function isMobile() { return window.matchMedia('(max-width: 767px)').matches; }
+  function reducedMotion() { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+
+  /* ------------------------------------------------------------------ */
+  /* Shaders                                                            */
+  /* ------------------------------------------------------------------ */
+
+  var VS_CARD = [
+    'attribute vec2 aPos;',
+    'uniform vec2 uRes; uniform vec2 uCenter; uniform vec2 uSize; uniform float uRot;',
+    'varying vec2 vLocal;',
+    'void main(){',
+    '  vec2 local = aPos * (uSize + 4.0);',
+    '  float c = cos(uRot), s = sin(uRot);',
+    '  vec2 p = vec2(c*local.x - s*local.y, s*local.x + c*local.y) + uCenter;',
+    '  vLocal = local;',
+    '  vec2 clip = p / uRes * 2.0 - 1.0;',
+    '  gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);',
+    '}'
+  ].join('\n');
+
+  var FS_CARD = [
+    'precision highp float;',
+    'uniform sampler2D uTex; uniform vec2 uSize; uniform vec2 uUvScale; uniform float uRadius; uniform float uOpacity;',
+    'varying vec2 vLocal;',
+    'float sdRB(vec2 p, vec2 b, float r){ vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }',
+    'void main(){',
+    '  float d = sdRB(vLocal, uSize * 0.5, uRadius);',
+    '  float a = clamp(0.5 - d, 0.0, 1.0) * uOpacity;',
+    '  vec2 uv = clamp((vLocal / uSize) * uUvScale + 0.5, 0.0, 1.0);',
+    '  vec4 c = texture2D(uTex, uv);',
+    '  gl_FragColor = vec4(c.rgb * c.a * a, c.a * a);',
+    '}'
+  ].join('\n');
+
+  var VS_POST = [
+    'attribute vec2 aPos;',
+    'varying vec2 vUv;',
+    'void main(){ vUv = aPos + 0.5; gl_Position = vec4(aPos * 2.0, 0.0, 1.0); }'
+  ].join('\n');
+
+  // Screen-space glass pass. The strength grows towards both ends of the
+  // diagonal, so cards smear into stepped, fluted, chromatically split copies
+  // as they leave and re-enter the frame.
+  var FS_POST = [
+    'precision highp float;',
+    'uniform sampler2D uScene;',
+    'uniform vec2 uRes; uniform vec2 uDir; uniform float uHalf; uniform float uUnit;',
+    'uniform float uStrength; uniform float uFlare; uniform float uHaze; uniform float uFloor;',
+    'uniform vec3 uBg;',
+    'varying vec2 vUv;',
+    'vec4 S(vec2 px){',
+    '  vec2 uv = vec2(px.x / uRes.x, 1.0 - px.y / uRes.y);',
+    '  vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));',
+    '  return texture2D(uScene, uv) * inside.x * inside.y;',
+    '}',
+    'vec3 spectrum(float x){ return clamp(abs(fract(x + vec3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }',
+    'void main(){',
+    '  vec2 px = vec2(vUv.x, 1.0 - vUv.y) * uRes;',
+    '  vec2 p = px - 0.5 * uRes;',
+    '  float d = dot(p, uDir) / uHalf;',
+    '  float e = smoothstep(0.5, 1.1, abs(d)) * uStrength;',
+    '  vec4 col = texture2D(uScene, vUv);',
+    '  if (e > 0.003) {',
+    '    vec2 outward = uDir * sign(d);',
+    '    vec2 perp = vec2(-uDir.y, uDir.x);',
+    '    float along = dot(p, perp);',
+    '    float flute = sin(along / (uUnit * 0.05) * 6.2832);',
+    '    vec2 base = px + perp * flute * e * e * uUnit * 0.0025;',
+    '    float len = e * uFlare * uUnit * 0.6;',
+    '    float disp = e * uUnit * (0.004 + 0.008 * uHaze);',
+    '    vec3 acc = vec3(0.0); float aAcc = 0.0; float wSum = 0.0;',
+    '    for (int i = 0; i < 9; i++) {',
+    '      float t = float(i) / 8.0;',
+    '      float w = 1.0 - 0.65 * t;',
+    '      vec2 o = -outward * len * t;',
+    '      vec4 r = S(base + o + perp * disp);',
+    '      vec4 g = S(base + o * 1.07);',
+    '      vec4 b = S(base + o * 1.14 - perp * disp);',
+    '      acc += vec3(r.r, g.g, b.b) * w;',
+    '      aAcc += max(r.a, max(g.a, b.a)) * w;',
+    '      wSum += w;',
+    '    }',
+    '    acc /= wSum; aAcc /= wSum;',
+    '    float alpha = clamp(aAcc * 1.7, 0.0, 1.0);',
+    '    vec3 rgb = aAcc > 0.0001 ? acc / aAcc : vec3(0.0);',
+    '    vec4 smear = vec4(clamp(rgb, 0.0, 1.0) * alpha, alpha);',
+    '    float step0 = uUnit * 0.012;',
+    '    float edge = abs(S(base - outward * step0).a - S(base + outward * step0).a);',
+    '    edge += abs(S(base - perp * step0).a - S(base + perp * step0).a) * 0.6;',
+    '    vec3 fl = spectrum(d * 1.3 + along / uUnit * 0.35);',
+    '    float fAmt = clamp(edge, 0.0, 1.0) * e * 0.32 * uFlare;',
+    '    smear.rgb += fl * fAmt;',
+    '    smear.a = max(smear.a, fAmt * 0.6);',
+    '    smear.rgb = mix(smear.rgb, vec3(smear.a), 0.16 * uHaze * e);',
+    '    smear.rgb += spectrum(d * 0.7 + 0.15) * 0.07 * uHaze * e * smear.a;',
+    '    col = mix(col, smear, smoothstep(0.0, 0.3, e));',
+    '  }',
+    '  vec3 bg = uBg * (1.0 - uFloor * 0.075 * (1.0 - smoothstep(0.0, 0.5, vUv.y)));',
+    '  gl_FragColor = vec4(min(col.rgb, vec3(1.0)) + bg * (1.0 - clamp(col.a, 0.0, 1.0)), 1.0);',
+    '}'
+  ].join('\n');
+
+  function compile(gl, type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+
+  function program(gl, vs, fs, names) {
+    var p = gl.createProgram();
+    gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(p, 0, 'aPos');
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    var u = {};
+    names.forEach(function (n) { u[n] = gl.getUniformLocation(p, n); });
+    return { p: p, u: u };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Card textures (placeholder, text, image, video)                    */
+  /* ------------------------------------------------------------------ */
+
+  function drawPlaceholder(item, w, h, font) {
+    var c = makeCanvas(w, h), x = c.getContext('2d');
+    var tone = item.tone;
+    x.fillStyle = tone; x.fillRect(0, 0, c.width, c.height);
+    var g = x.createLinearGradient(0, 0, c.width, c.height);
+    g.addColorStop(0, 'rgba(255,255,255,0.10)'); g.addColorStop(1, 'rgba(0,0,0,0.08)');
+    x.fillStyle = g; x.fillRect(0, 0, c.width, c.height);
+    var ink = luminance(tone) > 0.5 ? 'rgba(44,46,48,0.55)' : 'rgba(236,236,233,0.6)';
+    var pad = Math.min(c.width, c.height) * 0.07, fs = Math.max(10, Math.min(c.width, c.height) * 0.05);
+    x.fillStyle = ink; x.textBaseline = 'top';
+    x.font = '500 ' + fs + 'px "' + font + '", system-ui, sans-serif';
+    x.fillText(String(item.index + 1).padStart(2, '0'), pad, pad);
+    x.textBaseline = 'alphabetic';
+    x.fillText(item.format + ' · ' + item.size.toUpperCase(), pad, c.height - pad);
+    return c;
+  }
+
+  function wrapLines(x, text, maxW) {
+    var out = [];
+    text.split(/\n/).forEach(function (para) {
+      var words = para.split(/\s+/).filter(Boolean), line = '';
+      if (!words.length) { out.push(''); return; }
+      words.forEach(function (w) {
+        var t = line ? line + ' ' + w : w;
+        if (x.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t;
+      });
+      out.push(line);
+    });
+    return out;
+  }
+
+  function drawTextCard(item, w, h, font) {
+    var c = makeCanvas(w, h), x = c.getContext('2d');
+    var W = c.width, H = c.height, m = Math.min(W, H), pad = m * 0.08;
+    x.fillStyle = item.bg || '#FF8888'; x.fillRect(0, 0, W, H);
+    x.fillStyle = item.color || '#2C2E30';
+    var fam = '"' + font + '", system-ui, sans-serif';
+    if (item.line) {
+      var ls = Math.max(9, m * 0.045);
+      x.font = '500 ' + ls + 'px ' + fam;
+      x.textBaseline = 'top';
+      if ('letterSpacing' in x) x.letterSpacing = (ls * 0.08) + 'px';
+      x.fillText(item.line.toUpperCase(), pad, pad);
+      if ('letterSpacing' in x) x.letterSpacing = '0px';
+    }
+    var head = item.headline || '';
+    if (head) {
+      var size = m * 0.2, lines, lh;
+      for (var i = 0; i < 40; i++) {
+        x.font = '500 ' + size + 'px ' + fam;
+        lines = wrapLines(x, head, W - pad * 2);
+        lh = size * 1.02;
+        var widest = Math.max.apply(null, lines.map(function (l) { return x.measureText(l).width; }));
+        if (widest <= W - pad * 2 && lines.length * lh <= H * 0.62) break;
+        size *= 0.93;
+      }
+      if ('letterSpacing' in x) x.letterSpacing = (-size * 0.02) + 'px';
+      x.textBaseline = 'alphabetic';
+      var y = H - pad - (lines.length - 1) * lh;
+      lines.forEach(function (l, k) { x.fillText(l, pad, y + k * lh); });
+    }
+    return c;
+  }
+
+  function downscale(src, sw, sh, maxSide) {
+    var k = Math.min(1, maxSide / Math.max(sw, sh));
+    if (k >= 1 && src instanceof HTMLCanvasElement) return src;
+    var c = makeCanvas(sw * k, sh * k), x = c.getContext('2d');
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.drawImage(src, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Carousel                                                           */
+  /* ------------------------------------------------------------------ */
+
+  function Carousel(root) {
+    this.root = root;
+    var cfg = {};
+    try { cfg = JSON.parse(root.getAttribute('data-config') || '{}'); } catch (e) { cfg = {}; }
+    this.cfg = merge(DEFAULTS, cfg);
+    this.canvas = root.querySelector('.dgc__canvas');
+    this.list = root.querySelector('.dgc__items');
+    this.items = this.readItems();
+    this.offset = 0; this.phase = 0; this.stepIndex = 0;
+    this.running = false; this.visible = true; this.destroyed = false;
+    this.lastT = 0; this.videoCheck = 0;
+    this.frame = this.frame.bind(this);
+
+    if (!this.items.length) return;
+
+    var staticMode = reducedMotion();
+    if (!staticMode && this.initGL()) {
+      root.classList.add('dgc--gl');
+      this.observe();
+      this.measure();
+      this.loadTextures();
+      this.start();
+    } else {
+      root.classList.add('dgc--static');
+      this.observeStatic();
+      this.layoutStatic();
+    }
+  }
+
+  Carousel.prototype.readItems = function () {
+    var self = this, items = [];
+    if (!this.list) return items;
+    Array.prototype.forEach.call(this.list.children, function (li, i) {
+      var type = li.getAttribute('data-type') || 'placeholder';
+      var it = {
+        index: i, li: li, type: type,
+        size: SIZES[li.getAttribute('data-size')] ? li.getAttribute('data-size') : 'm',
+        format: FORMATS[li.getAttribute('data-format')] ? li.getAttribute('data-format') : '4:5',
+        tone: li.getAttribute('data-tone') || TONES[i % TONES.length],
+        tex: null, texW: 1, texH: 1, source: null, ready: false
+      };
+      if (type === 'image') {
+        it.img = li.querySelector('img');
+        if (!it.img || !(it.img.currentSrc || it.img.src)) it.type = 'placeholder';
+      } else if (type === 'video') {
+        var v = li.querySelector('video');
+        it.videoSrc = v ? (v.getAttribute('data-src') || v.getAttribute('src') || '') : '';
+        it.poster = v ? v.getAttribute('poster') || '' : '';
+        if (!it.videoSrc) it.type = 'placeholder';
+      } else if (type === 'text') {
+        it.headline = li.getAttribute('data-headline') || '';
+        it.line = li.getAttribute('data-line') || '';
+        it.bg = li.getAttribute('data-bg') || '#FF8888';
+        it.color = li.getAttribute('data-color') || '#2C2E30';
+      }
+      items.push(it);
+    });
+    return items;
+  };
+
+  Carousel.prototype.initGL = function () {
+    if (!this.canvas) return false;
+    var opts = { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, powerPreference: 'high-performance' };
+    var gl = this.canvas.getContext('webgl', opts) || this.canvas.getContext('experimental-webgl', opts);
+    if (!gl) return false;
+    try {
+      this.pCard = program(gl, VS_CARD, FS_CARD, ['uRes', 'uCenter', 'uSize', 'uRot', 'uTex', 'uUvScale', 'uRadius', 'uOpacity']);
+      this.pPost = program(gl, VS_POST, FS_POST, ['uScene', 'uRes', 'uDir', 'uHalf', 'uUnit', 'uStrength', 'uFlare', 'uHaze', 'uFloor', 'uBg']);
+    } catch (e) {
+      if (window.console) console.warn('[DAY Glass Carousel] WebGL fallback:', e);
+      return false;
+    }
+    this.gl = gl;
+    this.quad = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    this.fbo = gl.createFramebuffer();
+    this.fboTex = this.newTexture();
+    var self = this;
+    this.canvas.addEventListener('webglcontextlost', function (e) { e.preventDefault(); self.stop(); }, false);
+    return true;
+  };
+
+  Carousel.prototype.newTexture = function () {
+    var gl = this.gl, t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([200, 200, 200, 255]));
+    return t;
+  };
+
+  Carousel.prototype.upload = function (it, source, w, h) {
+    var gl = this.gl;
+    if (!gl) return;
+    if (!it.tex) it.tex = this.newTexture();
+    gl.bindTexture(gl.TEXTURE_2D, it.tex);
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      it.texW = w; it.texH = h; it.ready = true;
+      return true;
+    } catch (e) {
+      // Cross-origin media without CORS headers cannot be used as a texture.
+      if (window.console) console.warn('[DAY Glass Carousel] Could not use media as texture:', e);
+      return false;
+    }
+  };
+
+  /* Max card side in device px, used to size textures sensibly. */
+  Carousel.prototype.texSide = function (it) {
+    return clamp(Math.max(it.w, it.h) * this.dpr * (1 + this.cfg.layout.growth) * 1.15, 64, 2048);
+  };
+
+  Carousel.prototype.cardCanvasSize = function (it) {
+    var side = this.texSide(it), a = it.w / it.h;
+    return a >= 1 ? [side, side / a] : [side * a, side];
+  };
+
+  Carousel.prototype.renderGenerated = function (it) {
+    var sz = this.cardCanvasSize(it), c;
+    if (it.type === 'text') c = drawTextCard(it, sz[0], sz[1], this.cfg.font);
+    else c = drawPlaceholder(it, sz[0], sz[1], this.cfg.font);
+    this.upload(it, c, c.width, c.height);
+    it.genKey = Math.round(sz[0]) + 'x' + Math.round(sz[1]);
+  };
+
+  Carousel.prototype.loadImage = function (it, img, cb) {
+    var self = this;
+    function done() {
+      if (self.destroyed || !img.naturalWidth) return;
+      var c = downscale(img, img.naturalWidth, img.naturalHeight, self.texSide(it));
+      if (self.upload(it, c, c.width, c.height) && cb) cb();
+    }
+    if (img.complete && img.naturalWidth) done();
+    else { img.addEventListener('load', done, { once: true }); }
+  };
+
+  Carousel.prototype.loadTextures = function () {
+    var self = this;
+    var fontReady = document.fonts && document.fonts.load
+      ? Promise.race([
+          document.fonts.load('500 40px "' + this.cfg.font + '"'),
+          new Promise(function (r) { setTimeout(r, 1500); })
+        ]).catch(function () {})
+      : Promise.resolve();
+
+    this.items.forEach(function (it) {
+      if (it.type === 'image') {
+        self.renderGenerated(it); // tone while loading
+        self.loadImage(it, it.img);
+      } else if (it.type === 'video') {
+        self.renderGenerated(it);
+        if (it.poster) {
+          var p = new Image();
+          if (!self.sameOrigin(it.poster)) p.crossOrigin = 'anonymous';
+          p.src = it.poster;
+          self.loadImage(it, p);
+        }
+        self.setupVideo(it);
+      } else {
+        self.renderGenerated(it);
+      }
+    });
+    // Re-draw generated cards once the brand font is available.
+    fontReady.then(function () {
+      if (self.destroyed) return;
+      self.items.forEach(function (it) { if (it.type === 'text' || it.type === 'placeholder') self.renderGenerated(it); });
+    });
+  };
+
+  Carousel.prototype.sameOrigin = function (url) {
+    try { return new URL(url, location.href).origin === location.origin; } catch (e) { return true; }
+  };
+
+  Carousel.prototype.setupVideo = function (it) {
+    if (!this.videoBox) {
+      this.videoBox = document.createElement('div');
+      this.videoBox.className = 'dgc__videobox';
+      this.videoBox.setAttribute('aria-hidden', 'true');
+      this.root.appendChild(this.videoBox);
+    }
+    var v = document.createElement('video');
+    v.muted = true; v.defaultMuted = true; v.loop = true; v.playsInline = true;
+    v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
+    v.preload = 'metadata';
+    if (!this.sameOrigin(it.videoSrc)) v.crossOrigin = 'anonymous';
+    v.src = it.videoSrc;
+    this.videoBox.appendChild(v);
+    it.video = v; it.videoFrame = false; it.playing = false;
+    var self = this;
+    if ('requestVideoFrameCallback' in v) {
+      var onFrame = function () { it.videoFrame = true; if (!self.destroyed) v.requestVideoFrameCallback(onFrame); };
+      v.requestVideoFrameCallback(onFrame);
+    }
+  };
+
+  Carousel.prototype.observe = function () {
+    var self = this;
+    if (window.ResizeObserver) {
+      this.ro = new ResizeObserver(function () { self.measure(); });
+      this.ro.observe(this.root);
+    } else {
+      this.onResize = function () { self.measure(); };
+      window.addEventListener('resize', this.onResize);
+    }
+    if (window.IntersectionObserver) {
+      this.io = new IntersectionObserver(function (entries) {
+        self.visible = entries[0].isIntersecting;
+        if (self.visible) self.start(); else self.stop();
+      }, { threshold: 0 });
+      this.io.observe(this.root);
+    }
+    this.onVis = function () { if (document.hidden) self.stop(); else if (self.visible) self.start(); };
+    document.addEventListener('visibilitychange', this.onVis);
+  };
+
+  Carousel.prototype.measure = function () {
+    var r = this.root.getBoundingClientRect();
+    var w = Math.max(1, r.width), h = Math.max(1, r.height);
+    var mobile = isMobile();
+    var dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 1.75);
+    dpr = Math.min(dpr, Math.sqrt(4.2e6 / (w * h)));
+    var changed = w !== this.w || h !== this.h || dpr !== this.dpr;
+    this.w = w; this.h = h; this.dpr = dpr; this.mobile = mobile;
+    var bgStr = getComputedStyle(this.root).backgroundColor;
+    this.bg = parseColor(bgStr, parseColor(this.cfg.stage.bg, [0.925, 0.925, 0.914]));
+    if (!changed && this.instances) return;
+    this.layout();
+    if (this.gl) {
+      var gl = this.gl;
+      this.canvas.width = Math.round(w * dpr); this.canvas.height = Math.round(h * dpr);
+      gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.canvas.width, this.canvas.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fboTex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // Generated cards depend on card size: redraw when it changed noticeably.
+      var self = this;
+      clearTimeout(this.regenTimer);
+      this.regenTimer = setTimeout(function () {
+        if (self.destroyed) return;
+        self.items.forEach(function (it) {
+          if (!it.tex || (it.type !== 'text' && it.type !== 'placeholder')) return;
+          var sz = self.cardCanvasSize(it);
+          if (it.genKey !== Math.round(sz[0]) + 'x' + Math.round(sz[1])) self.renderGenerated(it);
+        });
+      }, 200);
+      if (!this.running) this.draw();
+    }
+  };
+
+  /* Card sizes, the diagonal and the conveyor slots. */
+  Carousel.prototype.layout = function () {
+    var W = this.w, H = this.h, L = this.cfg.layout;
+    var ang = clamp(Math.atan2(H, W), 34 * DEG, 52 * DEG);
+    var dir = [Math.cos(ang), Math.sin(ang)];
+    var unit = Math.min(H, W * 1.2) * num(L.scale, 1);
+    var tEdge = Math.min((W / 2) / dir[0], (H / 2) / dir[1]);
+    var gap = num(L.gap, -8) / 100 * unit;
+    var maxDim = 0;
+
+    this.items.forEach(function (it) {
+      var a = FORMATS[it.format], s = SIZES[it.size] * unit;
+      it.w = s * Math.sqrt(a); it.h = s / Math.sqrt(a);
+      it.ext = Math.abs(it.w * dir[0]) + Math.abs(it.h * dir[1]);
+      maxDim = Math.max(maxDim, it.w, it.h);
+    });
+
+    // Repeat the list until the conveyor is longer than the visible diagonal.
+    var need = 2 * (tEdge + maxDim * (1 + num(L.growth, 0.35))) + unit;
+    var inst = [], pos = 0, rep = 0, n = this.items.length;
+    while (rep < 40) {
+      for (var i = 0; i < n; i++) {
+        var it = this.items[i];
+        if (inst.length) pos += inst[inst.length - 1].item.ext / 2 + gap + it.ext / 2;
+        var seed = rep * 97 + i + 1;
+        inst.push({ item: it, pos: pos, jit: (hash(seed) * 2 - 1), rj: (hash(seed + 13.7) * 2 - 1) });
+      }
+      rep++;
+      var total = pos + inst[inst.length - 1].item.ext / 2 + gap + inst[0].item.ext / 2;
+      if (total >= need) break;
+    }
+    this.loopLen = total;
+    this.instances = inst;
+    this.dir = dir; this.unit = unit; this.tEdge = tEdge; this.maxDim = maxDim;
+
+    // Keep the same card centred when the layout changes.
+    var k = ((this.stepIndex % inst.length) + inst.length) % inst.length;
+    this.stepIndex = k;
+    this.offset = inst[k].pos;
+  };
+
+  /* Position of one card instance for the current offset. */
+  Carousel.prototype.place = function (ins) {
+    var L = this.cfg.layout, Ltot = this.loopLen;
+    var s = ins.pos - this.offset;
+    s = ((s + Ltot / 2) % Ltot + Ltot) % Ltot - Ltot / 2;
+    var u = s / this.tEdge, au = Math.min(Math.abs(u), 1.5);
+    var grow = 1 + num(L.growth, 0.35) * au * au;
+    var spread = s * (1 + num(L.growth, 0.35) * 0.35 * au * au);
+    var jit = num(L.jitter, 1);
+    var perp = [-this.dir[1], this.dir[0]];
+    var po = ins.jit * this.unit * 0.035 * jit;
+    return {
+      s: s,
+      x: this.w / 2 + this.dir[0] * spread + perp[0] * po,
+      y: this.h / 2 + this.dir[1] * spread + perp[1] * po,
+      rot: num(L.tilt, 20) * DEG * Math.pow(au, 1.25) + ins.rj * 2.5 * DEG * jit,
+      scale: grow
+    };
+  };
+
+  Carousel.prototype.start = function () {
+    if (this.running || this.destroyed || !this.gl) return;
+    this.running = true; this.lastT = 0;
+    this.raf = requestAnimationFrame(this.frame);
+  };
+
+  Carousel.prototype.stop = function () {
+    this.running = false;
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    if (this.items) this.items.forEach(function (it) { if (it.video && !it.video.paused) { it.video.pause(); it.playing = false; } });
+  };
+
+  Carousel.prototype.frame = function (t) {
+    if (!this.running) return;
+    if (!this.root.isConnected) { this.destroy(); return; }
+    var dt = this.lastT ? Math.min(0.05, (t - this.lastT) / 1000) : 0;
+    this.lastT = t;
+    this.advance(dt);
+    this.manageVideos(t);
+    this.draw();
+    this.raf = requestAnimationFrame(this.frame);
+  };
+
+  Carousel.prototype.advance = function (dt) {
+    var M = this.cfg.motion;
+    if (!M.playing || !dt) return;
+    var speed = clamp(num(M.speed, 1), 0.05, 5);
+    var inst = this.instances, n = inst.length, Ltot = this.loopLen;
+    if (M.mode === 'continuous') {
+      this.offset += dt * speed * this.unit * 0.22;
+      if (this.offset > Ltot * 1000) this.offset -= Ltot * 1000;
+      return;
+    }
+    var cycle = 1.55, move = 0.52; // seconds at 1x; share of the cycle spent moving
+    this.phase += dt * speed / cycle;
+    while (this.phase >= 1) { this.phase -= 1; this.stepIndex++; }
+    var k = this.stepIndex % n, lap = Math.floor(this.stepIndex / n) % 1000;
+    var a = inst[k].pos + lap * Ltot;
+    var b = (k + 1 < n ? inst[k + 1].pos : Ltot + inst[0].pos) + lap * Ltot;
+    this.offset = a + (b - a) * ease(clamp(this.phase / move, 0, 1));
+  };
+
+  /* Play only the few videos that are on screen and closest to the centre. */
+  Carousel.prototype.manageVideos = function (t) {
+    if (t - this.videoCheck < 400) return;
+    this.videoCheck = t;
+    var max = this.mobile ? num(this.cfg.video.maxMobile, 1) : num(this.cfg.video.max, 3);
+    var best = {}, self = this, limit = this.tEdge * 1.05;
+    this.instances.forEach(function (ins) {
+      if (!ins.item.video) return;
+      var s = Math.abs(self.place(ins).s);
+      if (s > limit + ins.item.ext / 2) return;
+      if (!(ins.item.index in best) || s < best[ins.item.index]) best[ins.item.index] = s;
+    });
+    var wanted = Object.keys(best).sort(function (a, b) { return best[a] - best[b]; }).slice(0, Math.max(0, max));
+    this.items.forEach(function (it) {
+      if (!it.video) return;
+      var on = wanted.indexOf(String(it.index)) !== -1;
+      if (on && !it.playing) {
+        it.playing = true;
+        if (it.video.preload !== 'auto') it.video.preload = 'auto';
+        var pr = it.video.play();
+        if (pr && pr.catch) pr.catch(function () { it.playing = false; });
+      } else if (!on && it.playing) {
+        it.video.pause(); it.playing = false;
+      }
+    });
+  };
+
+  Carousel.prototype.draw = function () {
+    var gl = this.gl;
+    if (!gl || !this.instances) return;
+    var dpr = this.dpr, cw = this.canvas.width, ch = this.canvas.height;
+    var self = this, cfg = this.cfg;
+
+    // Fresh video frames.
+    this.frameNo = (this.frameNo || 0) + 1;
+    this.items.forEach(function (it) {
+      var v = it.video;
+      if (!v || !it.playing || v.readyState < 2) return;
+      var fresh = 'requestVideoFrameCallback' in v ? it.videoFrame : (self.frameNo % 2 === 0);
+      if (!fresh) return;
+      it.videoFrame = false;
+      self.upload(it, v, v.videoWidth, v.videoHeight);
+    });
+
+    // Cards → offscreen buffer. Cards nearer the ends are drawn last (on top).
+    var list = [], limit = this.tEdge * 1.25 + this.maxDim * 1.6;
+    this.instances.forEach(function (ins) {
+      var p = self.place(ins);
+      if (Math.abs(p.s) <= limit) { p.ins = ins; list.push(p); }
+    });
+    list.sort(function (a, b) { return Math.abs(a.s) - Math.abs(b.s); });
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.viewport(0, 0, cw, ch);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    var P = this.pCard;
+    gl.useProgram(P.p);
+    gl.uniform2f(P.u.uRes, cw, ch);
+    gl.uniform1i(P.u.uTex, 0);
+    gl.uniform1f(P.u.uOpacity, 1);
+    gl.activeTexture(gl.TEXTURE0);
+    var radius = num(cfg.stage.radius, 0) * dpr;
+    list.forEach(function (p) {
+      var it = p.ins.item;
+      if (!it.tex) return;
+      var w = it.w * p.scale * dpr, h = it.h * p.scale * dpr;
+      var ca = it.w / it.h, ta = it.texW / it.texH;
+      var sx = 1, sy = 1;
+      if (ta > ca) sx = ca / ta; else sy = ta / ca;
+      gl.bindTexture(gl.TEXTURE_2D, it.tex);
+      gl.uniform2f(P.u.uCenter, p.x * dpr, p.y * dpr);
+      gl.uniform2f(P.u.uSize, w, h);
+      gl.uniform1f(P.u.uRot, p.rot);
+      gl.uniform2f(P.u.uUvScale, sx, sy);
+      gl.uniform1f(P.u.uRadius, Math.min(radius * p.scale, Math.min(w, h) / 2));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    });
+
+    // Glass pass → screen.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, cw, ch);
+    gl.disable(gl.BLEND);
+    var Q = this.pPost, G = cfg.glass;
+    gl.useProgram(Q.p);
+    gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
+    gl.uniform1i(Q.u.uScene, 0);
+    gl.uniform2f(Q.u.uRes, cw, ch);
+    gl.uniform2f(Q.u.uDir, this.dir[0], this.dir[1]);
+    gl.uniform1f(Q.u.uHalf, this.tEdge * dpr);
+    gl.uniform1f(Q.u.uUnit, this.unit * dpr);
+    gl.uniform1f(Q.u.uStrength, clamp(num(G.strength, 1), 0, 3));
+    gl.uniform1f(Q.u.uFlare, clamp(num(G.flare, 1), 0, 3));
+    gl.uniform1f(Q.u.uHaze, clamp(num(G.haze, 1), 0, 3));
+    gl.uniform1f(Q.u.uFloor, cfg.stage.floor ? 1 : 0);
+    gl.uniform3f(Q.u.uBg, this.bg[0], this.bg[1], this.bg[2]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* Static fallback (reduced motion or no WebGL)                       */
+  /* ------------------------------------------------------------------ */
+
+  Carousel.prototype.observeStatic = function () {
+    var self = this;
+    if (window.ResizeObserver) {
+      this.ro = new ResizeObserver(function () { self.layoutStatic(); });
+      this.ro.observe(this.root);
+    }
+  };
+
+  Carousel.prototype.layoutStatic = function () {
+    var r = this.root.getBoundingClientRect();
+    this.w = Math.max(1, r.width); this.h = Math.max(1, r.height);
+    this.layout();
+    var self = this, used = {};
+    var radius = num(this.cfg.stage.radius, 0);
+    // One element per item: use the instance closest to the centre.
+    this.instances.forEach(function (ins) {
+      var p = self.place(ins), idx = ins.item.index;
+      if (!used[idx] || Math.abs(p.s) < Math.abs(used[idx].s)) { p.ins = ins; used[idx] = p; }
+    });
+    this.items.forEach(function (it) {
+      var p = used[it.index], li = it.li;
+      if (!p || Math.abs(p.s) > self.tEdge + it.ext) { li.style.display = 'none'; return; }
+      li.style.display = '';
+      li.style.width = (it.w * p.scale) + 'px';
+      li.style.height = (it.h * p.scale) + 'px';
+      li.style.left = (p.x - it.w * p.scale / 2) + 'px';
+      li.style.top = (p.y - it.h * p.scale / 2) + 'px';
+      li.style.transform = 'rotate(' + (p.rot / DEG).toFixed(2) + 'deg)';
+      li.style.zIndex = String(100 + Math.round(Math.abs(p.s) / 10));
+      li.style.borderRadius = radius ? radius + 'px' : '';
+      if (it.type === 'placeholder') li.style.background = it.tone;
+    });
+  };
+
+  Carousel.prototype.destroy = function () {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.stop();
+    if (this.ro) this.ro.disconnect();
+    if (this.io) this.io.disconnect();
+    if (this.onResize) window.removeEventListener('resize', this.onResize);
+    if (this.onVis) document.removeEventListener('visibilitychange', this.onVis);
+    if (this.items) this.items.forEach(function (it) {
+      if (it.video) { it.video.pause(); it.video.removeAttribute('src'); it.video.load(); }
+    });
+    if (this.gl) { var ext = this.gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext(); }
+    if (this.root) this.root.__dgc = null;
+  };
+
+  /* ------------------------------------------------------------------ */
+  /* Boot                                                               */
+  /* ------------------------------------------------------------------ */
+
+  var registry = [];
+
+  function init(el) {
+    // Clean up instances whose markup was replaced (Elementor editor re-renders).
+    registry = registry.filter(function (c) {
+      if (c.root && c.root.isConnected && !c.destroyed) return true;
+      c.destroy(); return false;
+    });
+    if (!el || el.__dgc) return el && el.__dgc;
+    el.__dgc = new Carousel(el);
+    registry.push(el.__dgc);
+    return el.__dgc;
+  }
+
+  function boot() {
+    Array.prototype.forEach.call(document.querySelectorAll('.dgc'), init);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  // Elementor editor and lazy-rendered sections.
+  window.addEventListener('elementor/frontend/init', function () {
+    if (!window.elementorFrontend || !window.elementorFrontend.hooks) return;
+    window.elementorFrontend.hooks.addAction('frontend/element_ready/day-glass-carousel.default', function ($scope) {
+      var scope = $scope && $scope[0] ? $scope[0] : $scope;
+      if (scope && scope.querySelector) init(scope.querySelector('.dgc'));
+    });
+  });
+
+  window.DAYGlassCarousel = { init: init, boot: boot };
+})();

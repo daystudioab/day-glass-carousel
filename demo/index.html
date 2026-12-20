@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DAY Glass Carousel – demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/css/day-glass-carousel.css">
+<style>html,body{margin:0;background:#ECECE9}</style>
+</head>
+<body>
+<!-- Same markup as the Elementor widget renders. -->
+<div class="dgc" data-config='{"glass":{"strength":1,"flare":1,"haze":1},"motion":{"mode":"step","speed":1,"playing":true},"layout":{"scale":1,"gap":-8,"tilt":20,"growth":0.35,"jitter":1},"stage":{"floor":true,"radius":0},"video":{"max":3,"maxMobile":1},"font":"Space Grotesk"}'>
+  <canvas class="dgc__canvas" aria-hidden="true"></canvas>
+  <ul class="dgc__items">
+    <li class="dgc__item dgc__item--image" data-type="image" data-size="m" data-format="4:5"><img src="media/a.jpg" alt="Testbild A"></li>
+    <li class="dgc__item dgc__item--text" data-type="text" data-size="m" data-format="1:1" data-headline="Human design, AI-powered." data-line="DAY Studio" data-bg="#FF8888" data-color="#2C2E30"><div class="dgc__text" style="--bg:#FF8888;--fg:#2C2E30"><span class="dgc__text-line">DAY Studio</span><span class="dgc__text-head">Human design, AI-powered.</span></div></li>
+    <li class="dgc__item dgc__item--image" data-type="image" data-size="l" data-format="4:3"><img src="media/b.jpg" alt="Testbild B"></li>
+    <li class="dgc__item dgc__item--placeholder" data-type="placeholder" data-size="s" data-format="1:1" aria-hidden="true"><div class="dgc__ph"></div></li>
+    <li class="dgc__item dgc__item--video" data-type="video" data-size="m" data-format="2:3"><video muted playsinline loop preload="none" poster="media/clip-poster.jpg" data-src="media/clip.mp4" aria-label="Testvideo"></video></li>
+    <li class="dgc__item dgc__item--text" data-type="text" data-size="s" data-format="4:5" data-headline="D A Y" data-line="Since 2015" data-bg="#2C2E30" data-color="#ECECE9"><div class="dgc__text" style="--bg:#2C2E30;--fg:#ECECE9"><span class="dgc__text-line">Since 2015</span><span class="dgc__text-head">D A Y</span></div></li>
+    <li class="dgc__item dgc__item--image" data-type="image" data-size="l" data-format="4:5"><img src="media/d.jpg" alt="Testbild D"></li>
+    <li class="dgc__item dgc__item--placeholder" data-type="placeholder" data-size="m" data-format="16:9" aria-hidden="true"><div class="dgc__ph"></div></li>
+    <li class="dgc__item dgc__item--image" data-type="image" data-size="s" data-format="3:4"><img src="media/c.jpg" alt="Testbild C"></li>
+    <li class="dgc__item dgc__item--placeholder" data-type="placeholder" data-size="m" data-format="1:1" aria-hidden="true"><div class="dgc__ph"></div></li>
+  </ul>
+  <div class="dgc__labels">
+    <span class="dgc__label dgc__label--tr">D A Y</span>
+    <span class="dgc__label dgc__label--bl">Since 2015</span>
+    <span class="dgc__label dgc__label--bc">Human design, AI-powered</span>
+    <span class="dgc__label dgc__label--br"><a href="mailto:hello@studioday.se">hello@studioday.se</a></span>
+  </div>
+</div>
+<script src="../assets/js/day-glass-carousel.js"></script>
+</body>
+</html>
