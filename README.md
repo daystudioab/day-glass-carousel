@@ -74,6 +74,7 @@ DAY Studio AB · [studioday.se](https://studioday.se)
 
 ## Versioner
 
+- **1.3.0** – Bättre flyt på mobil: lägre ritupplösning (1,5x), lättare glaseffekt och automatisk nedväxling av kvaliteten på enheter som inte hänger med.
 - **1.2.1** – Korten har fast ordning i djupled längs bandet och byter inte längre överlappning när de passerar mitten. Nytt val för vilken ände som ligger överst.
 - **1.2.0** – Glitch i bandets ändar: RGB-förskjutning, digitala rutor eller båda, med egna reglage. Uppdatering från GitHub via Sök efter uppdatering i tilläggslistan (kräver att repot är publikt).
 - **1.1.0** – Genomskinlig bakgrund. Skarpare bilder och video (full upplösning, mipmaps). Reglage för riktning, egen vinkel, flytta och böja bandet, vänd rörelse och kortstorlek per enhet. Ny mjuk glasflare, med de stegade kopiorna kvar som val.

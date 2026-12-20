@@ -1,5 +1,5 @@
 /*!
- * DAY Glass Carousel v1.2.1
+ * DAY Glass Carousel v1.3.0
  * Diagonal WebGL carousel with a glass exit effect.
  * (c) DAY Studio AB – https://studioday.se
  */
@@ -170,8 +170,8 @@
     '    float len = e * (0.55 + 0.45 * e) * uFlare * uUnit * 0.42;',
     '    float ca = 0.05 + uHaze * 0.11;',
     '    vec4 acc = vec4(0.0); float wSum = 0.0;',
-    '    for (int i = 0; i < 18; i++) {',
-    '      float t = float(i) / 17.0;',
+    '    for (int i = 0; i < TAPS; i++) {',
+    '      float t = float(i) / float(TAPS - 1);',
     '      float ts = mix(t, floor(t * 6.0 + 0.5) / 6.0, uStepped);',
     '      float w = mix(exp(-2.4 * t), 1.0 - 0.55 * t, uStepped);',
     '      vec2 o = -outward * len * ts;',
@@ -363,7 +363,10 @@
     this.aniso = gl.getExtension('EXT_texture_filter_anisotropic') || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
     try {
       this.pCard = program(gl, VS_CARD, FS_CARD, ['uRes', 'uCenter', 'uSize', 'uRot', 'uTex', 'uUvScale', 'uRadius', 'uOpacity']);
-      this.pPost = program(gl, VS_POST, FS_POST, ['uScene', 'uRes', 'uDir', 'uCenter', 'uTPos', 'uTNeg', 'uUnit', 'uStrength', 'uFlare', 'uHaze', 'uStart', 'uStepped', 'uGlitch', 'uGMode', 'uTick']);
+      var postNames = ['uScene', 'uRes', 'uDir', 'uCenter', 'uTPos', 'uTNeg', 'uUnit', 'uStrength', 'uFlare', 'uHaze', 'uStart', 'uStepped', 'uGlitch', 'uGMode', 'uTick'];
+      // Two builds of the glass pass: the full one, and a lighter one for phones and slow devices.
+      this.pPostLite = program(gl, VS_POST, '#define TAPS 8\n' + FS_POST, postNames);
+      this.pPost = program(gl, VS_POST, '#define TAPS 18\n' + FS_POST, ['uScene', 'uRes', 'uDir', 'uCenter', 'uTPos', 'uTNeg', 'uUnit', 'uStrength', 'uFlare', 'uHaze', 'uStart', 'uStepped', 'uGlitch', 'uGMode', 'uTick']);
     } catch (e) {
       if (window.console) console.warn('[DAY Glass Carousel] WebGL fallback:', e);
       return false;
@@ -526,12 +529,42 @@
     document.addEventListener('visibilitychange', this.onVis);
   };
 
+  /*
+   * Keeps the motion smooth on slow devices. It times the frames in short windows and,
+   * when a window averages under about 48 frames a second, steps the quality down once:
+   * a smaller drawing surface and the lighter glass. Two steps at most. It never steps
+   * back up, so the picture does not flip between two qualities.
+   */
+  Carousel.prototype.watchPace = function (ms) {
+    if (!this.gl || this.paceDone) return;
+    if (ms <= 0 || ms > 400) { this.paceN = 0; this.paceSum = 0; return; } // First frame, or the tab was away.
+    this.paceSkip = (this.paceSkip || 0) + 1;
+    if (this.paceSkip <= 12) return; // Loading images and compiling shaders make the first frames slow.
+    this.paceN = (this.paceN || 0) + 1; this.paceSum = (this.paceSum || 0) + ms;
+    if (this.paceN < 45 && !(this.paceN >= 8 && this.paceSum >= 1200)) return; // 45 frames, or 1.2 s on a slow device.
+    var avg = this.paceSum / this.paceN;
+    this.paceN = 0; this.paceSum = 0;
+    if (avg > 21) {
+      this.quality = (this.quality || 0) + 1;
+      this.paceSkip = 0;
+      this.measure();
+      if (this.quality >= 2) this.paceDone = true;
+    } else {
+      this.paceGood = (this.paceGood || 0) + 1;
+      if (this.paceGood >= 4) this.paceDone = true; // Steady for a few seconds: stop measuring.
+    }
+  };
+
   Carousel.prototype.measure = function () {
     var r = this.root.getBoundingClientRect();
     var w = Math.max(1, r.width), h = Math.max(1, r.height);
     var mobile = isMobile();
-    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Phones draw at 1.5x at most: the edges are flare and motion, where the extra pixels do not show.
+    var dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
     dpr = Math.max(1, Math.min(dpr, Math.sqrt((mobile ? 4e6 : 10e6) / (w * h))));
+    // A device that cannot keep up gets a smaller drawing surface (see watchPace).
+    // Never below the screen's own pixel grid on a sharp screen, so it softens but does not blur.
+    dpr = Math.max((window.devicePixelRatio || 1) >= 2 ? 1 : 0.75, dpr * [1, 0.8, 0.67][this.quality || 0]);
     var device = this.device();
     var changed = w !== this.w || h !== this.h || dpr !== this.dpr || device !== this.deviceName;
     this.w = w; this.h = h; this.dpr = dpr; this.mobile = mobile; this.deviceName = device;
@@ -677,8 +710,10 @@
   Carousel.prototype.frame = function (t) {
     if (!this.running) return;
     if (!this.root.isConnected) { this.destroy(); return; }
-    var dt = this.lastT ? Math.min(0.05, (t - this.lastT) / 1000) : 0;
+    var raw = this.lastT ? t - this.lastT : 0;
+    var dt = this.lastT ? Math.min(0.05, raw / 1000) : 0;
     this.lastT = t;
+    this.watchPace(raw);
     this.advance(dt);
     this.manageVideos(t);
     this.draw();
@@ -802,7 +837,7 @@
     gl.disable(gl.BLEND);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    var Q = this.pPost, G = cfg.glass;
+    var Q = (this.mobile || this.quality) && this.pPostLite ? this.pPostLite : this.pPost, G = cfg.glass;
     gl.useProgram(Q.p);
     gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
     gl.uniform1i(Q.u.uScene, 0);
