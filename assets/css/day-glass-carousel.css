@@ -1,7 +1,7 @@
-/* DAY Glass Carousel v1.0.0 – DAY Studio AB */
+/* DAY Glass Carousel v1.1.0 – DAY Studio AB */
 
 .dgc {
-  --dgc-bg: #ECECE9;
+  --dgc-bg: transparent;
   --dgc-ink: #2C2E30;
   --dgc-font: "Space Grotesk", system-ui, sans-serif;
   position: relative;

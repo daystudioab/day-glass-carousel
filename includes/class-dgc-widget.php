@@ -293,9 +293,22 @@ class Widget extends Widget_Base {
 
 		/* Glass ---------------------------------------------------------- */
 		$this->start_controls_section( 'section_glass', array( 'label' => 'Glas' ) );
+		$this->add_control(
+			'glass_style',
+			array(
+				'label'   => 'Stil',
+				'type'    => Controls_Manager::SELECT,
+				'default' => 'smooth',
+				'options' => array(
+					'smooth'  => 'Mjuk glasflare',
+					'stepped' => 'Stegade kopior (som originalet)',
+				),
+			)
+		);
 		$this->slider( 'glass_strength', 'Glasstyrka', 0, 2, 0.05, 1 );
 		$this->slider( 'flare_length', 'Flarelängd', 0, 2, 0.05, 1 );
-		$this->slider( 'colour_haze', 'Färgdis', 0, 2, 0.05, 1 );
+		$this->slider( 'colour_haze', 'Färgsplittring', 0, 2, 0.05, 1 );
+		$this->slider( 'glass_start', 'Var effekten börjar', 0.2, 0.9, 0.05, 0.55, 'Lägre värde ger glas längre in mot mitten.' );
 		$this->end_controls_section();
 
 		/* Motion --------------------------------------------------------- */
@@ -325,11 +338,81 @@ class Widget extends Widget_Base {
 		);
 
 		$this->slider( 'speed', 'Hastighet', 0.25, 3, 0.05, 1 );
+
+		$this->add_control(
+			'reverse',
+			array(
+				'label'        => 'Vänd rörelseriktningen',
+				'type'         => Controls_Manager::SWITCHER,
+				'default'      => '',
+				'return_value' => 'yes',
+			)
+		);
 		$this->end_controls_section();
 
 		/* Layout --------------------------------------------------------- */
-		$this->start_controls_section( 'section_layout', array( 'label' => 'Layout' ) );
-		$this->slider( 'card_scale', 'Kortstorlek', 0.5, 1.6, 0.05, 1, 'Skalar alla kort. Storleken på varje kort ställer du i listan.' );
+		$this->start_controls_section( 'section_layout', array( 'label' => 'Riktning och layout' ) );
+
+		$this->add_responsive_control(
+			'direction',
+			array(
+				'label'   => 'Riktning',
+				'type'    => Controls_Manager::SELECT,
+				'default' => 'down',
+				'options' => array(
+					'down'       => 'Diagonal ↘ (uppe vänster – nere höger)',
+					'up'         => 'Diagonal ↗ (nere vänster – uppe höger)',
+					'horizontal' => 'Horisontell',
+					'vertical'   => 'Vertikal',
+					'custom'     => 'Egen vinkel',
+				),
+			)
+		);
+
+		$this->add_responsive_control(
+			'angle',
+			array(
+				'label'       => 'Egen vinkel (°)',
+				'type'        => Controls_Manager::SLIDER,
+				'range'       => array( 'px' => array( 'min' => -90, 'max' => 90, 'step' => 1 ) ),
+				'default'     => array( 'size' => 40 ),
+				'description' => 'Används när Riktning är Egen vinkel. 0 är horisontell, positivt lutar nedåt åt höger.',
+			)
+		);
+
+		$this->add_responsive_control(
+			'offset_x',
+			array(
+				'label'   => 'Flytta bandet sidled (%)',
+				'type'    => Controls_Manager::SLIDER,
+				'range'   => array( 'px' => array( 'min' => -50, 'max' => 50, 'step' => 1 ) ),
+				'default' => array( 'size' => 0 ),
+			)
+		);
+
+		$this->add_responsive_control(
+			'offset_y',
+			array(
+				'label'   => 'Flytta bandet höjdled (%)',
+				'type'    => Controls_Manager::SLIDER,
+				'range'   => array( 'px' => array( 'min' => -50, 'max' => 50, 'step' => 1 ) ),
+				'default' => array( 'size' => 0 ),
+			)
+		);
+
+		$this->slider( 'curve', 'Böj bandet', -1, 1, 0.05, 0, 'Positivt böjer ändarna åt ena hållet, negativt åt det andra.' );
+
+		$this->add_responsive_control(
+			'card_scale',
+			array(
+				'label'       => 'Kortstorlek',
+				'type'        => Controls_Manager::SLIDER,
+				'range'       => array( 'px' => array( 'min' => 0.4, 'max' => 1.6, 'step' => 0.05 ) ),
+				'default'     => array( 'size' => 1 ),
+				'separator'   => 'before',
+				'description' => 'Skalar alla kort, per enhet. Storleken på varje kort ställer du i listan.',
+			)
+		);
 		$this->slider( 'gap', 'Avstånd', -30, 30, 1, -8, 'Negativt värde ger överlapp.' );
 		$this->slider( 'tilt', 'Lutning vid kanterna (°)', 0, 40, 1, 20 );
 		$this->slider( 'growth', 'Förstoring vid kanterna', 0, 1, 0.05, 0.35 );
@@ -359,20 +442,11 @@ class Widget extends Widget_Base {
 		$this->add_control(
 			'stage_bg',
 			array(
-				'label'     => 'Bakgrund',
-				'type'      => Controls_Manager::COLOR,
-				'default'   => '#ECECE9',
+				'label'       => 'Bakgrund',
+				'type'        => Controls_Manager::COLOR,
+				'default'     => '',
+				'description' => 'Lämna tom så syns sajtens egen bakgrund.',
 				'selectors' => array( '{{WRAPPER}} .dgc' => '--dgc-bg: {{VALUE}};' ),
-			)
-		);
-
-		$this->add_control(
-			'floor',
-			array(
-				'label'        => 'Golvskugga',
-				'type'         => Controls_Manager::SWITCHER,
-				'default'      => 'yes',
-				'return_value' => 'yes',
 			)
 		);
 
@@ -413,7 +487,7 @@ class Widget extends Widget_Base {
 		/* Video ---------------------------------------------------------- */
 		$this->start_controls_section( 'section_video', array( 'label' => 'Video' ) );
 		$this->slider( 'max_videos', 'Max samtidiga videor (dator)', 0, 6, 1, 3 );
-		$this->slider( 'max_videos_mobile', 'Max samtidiga videor (mobil)', 0, 3, 1, 1, 'Övriga videor visar sin stillbild.' );
+		$this->slider( 'max_videos_mobile', 'Max samtidiga videor (mobil)', 0, 3, 1, 2, 'Övriga videor visar sin stillbild.' );
 		$this->end_controls_section();
 
 		/* Style: labels -------------------------------------------------- */
@@ -553,39 +627,71 @@ class Widget extends Widget_Base {
 		printf( '<span class="dgc__label dgc__label--%s">%s</span>', esc_attr( $class ), $inner ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 	}
 
+	/**
+	 * Responsive value with Elementor's inheritance: mobile → tablet → desktop.
+	 */
+	private function resp_value( $settings, $key, $device, $slider, $default ) {
+		$chain = array( 'desktop' => array( '' ), 'tablet' => array( '_tablet', '' ), 'mobile' => array( '_mobile', '_tablet', '' ) );
+		foreach ( $chain[ $device ] as $suffix ) {
+			$v = isset( $settings[ $key . $suffix ] ) ? $settings[ $key . $suffix ] : null;
+			if ( $slider ) {
+				if ( is_array( $v ) && isset( $v['size'] ) && '' !== $v['size'] ) {
+					return (float) $v['size'];
+				}
+			} elseif ( null !== $v && '' !== $v ) {
+				return $v;
+			}
+		}
+		return $default;
+	}
+
 	protected function render() {
 		$s     = $this->get_settings_for_display();
 		$cards = ! empty( $s['cards'] ) && is_array( $s['cards'] ) ? $s['cards'] : array();
 
 		$config = array(
 			'glass'  => array(
+				'style'    => ( isset( $s['glass_style'] ) && 'stepped' === $s['glass_style'] ) ? 'stepped' : 'smooth',
 				'strength' => $this->size_of( $s, 'glass_strength', 1 ),
 				'flare'    => $this->size_of( $s, 'flare_length', 1 ),
 				'haze'     => $this->size_of( $s, 'colour_haze', 1 ),
+				'start'    => $this->size_of( $s, 'glass_start', 0.55 ),
 			),
 			'motion' => array(
 				'mode'    => ( isset( $s['motion_mode'] ) && 'continuous' === $s['motion_mode'] ) ? 'continuous' : 'step',
 				'speed'   => $this->size_of( $s, 'speed', 1 ),
 				'playing' => isset( $s['playing'] ) && 'yes' === $s['playing'],
+				'reverse' => isset( $s['reverse'] ) && 'yes' === $s['reverse'],
 			),
 			'layout' => array(
-				'scale'  => $this->size_of( $s, 'card_scale', 1 ),
-				'gap'    => $this->size_of( $s, 'gap', -8 ),
-				'tilt'   => $this->size_of( $s, 'tilt', 20 ),
-				'growth' => $this->size_of( $s, 'growth', 0.35 ),
-				'jitter' => $this->size_of( $s, 'jitter', 1 ),
+				'scale'      => 1,
+				'gap'        => $this->size_of( $s, 'gap', -8 ),
+				'tilt'       => $this->size_of( $s, 'tilt', 20 ),
+				'growth'     => $this->size_of( $s, 'growth', 0.35 ),
+				'jitter'     => $this->size_of( $s, 'jitter', 1 ),
+				'curve'      => $this->size_of( $s, 'curve', 0 ),
+				'responsive' => array(),
 			),
 			'stage'  => array(
-				'floor'  => isset( $s['floor'] ) && 'yes' === $s['floor'],
 				'radius' => $this->size_of( $s, 'radius', 0 ),
-				'bg'     => ! empty( $s['stage_bg'] ) ? $s['stage_bg'] : '#ECECE9',
 			),
 			'video'  => array(
 				'max'       => (int) $this->size_of( $s, 'max_videos', 3 ),
-				'maxMobile' => (int) $this->size_of( $s, 'max_videos_mobile', 1 ),
+				'maxMobile' => (int) $this->size_of( $s, 'max_videos_mobile', 2 ),
 			),
 			'font'   => ! empty( $s['card_font'] ) ? sanitize_text_field( $s['card_font'] ) : 'Space Grotesk',
 		);
+
+		foreach ( array( 'desktop', 'tablet', 'mobile' ) as $device ) {
+			$direction = $this->resp_value( $s, 'direction', $device, false, 'down' );
+			$config['layout']['responsive'][ $device ] = array(
+				'direction' => in_array( $direction, array( 'down', 'up', 'horizontal', 'vertical', 'custom' ), true ) ? $direction : 'down',
+				'angle'     => $this->resp_value( $s, 'angle', $device, true, 40 ),
+				'ox'        => $this->resp_value( $s, 'offset_x', $device, true, 0 ),
+				'oy'        => $this->resp_value( $s, 'offset_y', $device, true, 0 ),
+				'scale'     => $this->resp_value( $s, 'card_scale', $device, true, 1 ),
+			);
+		}
 
 		$classes = 'dgc' . ( ( isset( $s['full_bleed'] ) && 'yes' === $s['full_bleed'] ) ? ' dgc--bleed' : '' );
 

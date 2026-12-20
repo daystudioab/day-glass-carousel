@@ -1,6 +1,6 @@
 # DAY Glass Carousel
 
-En diagonal WebGL-karusell för Elementor. Korten glider i steg längs en diagonal och smetas ut till en glasflare med färgsplittring när de lämnar och kommer tillbaka in i bild. Den är byggd för heron på studioday.se.
+En WebGL-karusell för Elementor. Korten glider i steg längs ett band och drar ut i en glasflare med färgsplittring när de lämnar och kommer tillbaka in i bild. Den är byggd för heron på studioday.se. Bakgrunden är genomskinlig, så sajtens egen bakgrund syns igenom.
 
 ## Installation
 
@@ -29,17 +29,17 @@ Bilder och video beskärs automatiskt till kortets format, som `object-fit: cove
 
 ### Bilder
 
-Bilder hämtas i storleken 1536 px från mediebiblioteket och skalas ner till kortets storlek i webbläsaren. Ladda upp bilder på minst 1200 px på längsta sidan.
+Bilder hämtas i storleken 1536 px från mediebiblioteket och skalas till kortets storlek i full skärmupplösning (upp till 2x). Bilder och video får mipmaps, så de blir skarpa även när de visas mindre än sin egen storlek. Ladda upp bilder på minst 1200 px på längsta sidan.
 
 ## Inställningar
 
 | Sektion | Vad den styr |
 |---|---|
 | Hörntexter | Fem positioner. En e-postadress blir automatiskt en mailto-länk. Typsnitt och färg ställer du under Stil. |
-| Glas | Glasstyrka, flarelängd och färgdis (0–2). |
-| Rörelse | Spela/pausa, stegvis eller jämnt flöde, hastighet. |
-| Layout | Kortstorlek, avstånd (negativt ger överlapp), lutning och förstoring vid kanterna, spridning. |
-| Scen | Höjd per enhet (100 vh dator, 90 vh surfplatta, 85 vh mobil), bakgrund, golvskugga, hörnradie, kant till kant, typsnitt i textkort. |
+| Glas | Stil (mjuk glasflare eller stegade kopior), glasstyrka, flarelängd, färgsplittring och var effekten börjar. |
+| Rörelse | Spela/pausa, stegvis eller jämnt flöde, hastighet, vänd rörelseriktningen. |
+| Riktning och layout | Riktning per enhet (diagonal ↘, diagonal ↗, horisontell, vertikal eller egen vinkel), flytta bandet i sid- och höjdled, böj bandet, kortstorlek per enhet, avstånd, lutning och förstoring vid kanterna, spridning. |
+| Scen | Höjd per enhet (100 vh dator, 90 vh surfplatta, 85 vh mobil), valfri bakgrund (tom = sajtens), hörnradie, kant till kant, typsnitt i textkort. |
 | Video | Max antal samtidiga videor på dator och i mobil. |
 
 ## Reservlägen
@@ -50,7 +50,8 @@ Bilder hämtas i storleken 1536 px från mediebiblioteket och skalas ner till ko
 
 ## Prestanda
 
-- Upplösningen begränsas (högst 1,75x på dator och 1,5x i mobil, och högst cirka 4 megapixel totalt).
+- Upplösningen följer skärmen upp till 2x (högst cirka 10 megapixel på dator och 4 i mobil).
+- Videoframes skalas ner till kortets storlek innan de laddas upp till grafikkortet.
 - Glaseffekten räknas bara ut nära kanterna. Mitten kostar nästan ingenting.
 - Animationen stannar när heron inte syns eller när fliken ligger i bakgrunden.
 
@@ -69,3 +70,8 @@ Demon kör du lokalt med till exempel `python3 -m http.server` i repots rot. Öp
 ---
 
 DAY Studio AB · [studioday.se](https://studioday.se)
+
+## Versioner
+
+- **1.1.0** – Genomskinlig bakgrund. Skarpare bilder och video (full upplösning, mipmaps). Reglage för riktning, egen vinkel, flytta och böja bandet, vänd rörelse och kortstorlek per enhet. Ny mjuk glasflare, med de stegade kopiorna kvar som val.
+- **1.0.0** – Första versionen.

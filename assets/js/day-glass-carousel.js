@@ -1,5 +1,5 @@
 /*!
- * DAY Glass Carousel v1.0.0
+ * DAY Glass Carousel v1.1.0
  * Diagonal WebGL carousel with a glass exit effect.
  * (c) DAY Studio AB – https://studioday.se
  */
@@ -12,11 +12,14 @@
   var TONES = ['#D8D4CC', '#2C2E30', '#BDB7AC', '#E6E3DC', '#9C968C', '#CFC9BF', '#5E5A55', '#C4BDB2'];
 
   var DEFAULTS = {
-    glass: { strength: 1, flare: 1, haze: 1 },
-    motion: { mode: 'step', speed: 1, playing: true },
-    layout: { scale: 1, gap: -8, tilt: 20, growth: 0.35, jitter: 1 },
-    stage: { floor: true, radius: 0 },
-    video: { max: 3, maxMobile: 1 },
+    glass: { strength: 1, flare: 1, haze: 1, style: 'smooth', start: 0.55 },
+    motion: { mode: 'step', speed: 1, playing: true, reverse: false },
+    layout: {
+      scale: 1, gap: -8, tilt: 20, growth: 0.35, jitter: 1, curve: 0,
+      responsive: { desktop: { direction: 'down', angle: 40, ox: 0, oy: 0, scale: 1 } }
+    },
+    stage: { radius: 0 },
+    video: { max: 3, maxMobile: 2 },
     font: 'Space Grotesk'
   };
 
@@ -100,65 +103,52 @@
     'void main(){ vUv = aPos + 0.5; gl_Position = vec4(aPos * 2.0, 0.0, 1.0); }'
   ].join('\n');
 
-  // Screen-space glass pass. The strength grows towards both ends of the
-  // diagonal, so cards smear into stepped, fluted, chromatically split copies
-  // as they leave and re-enter the frame.
+  // Screen-space glass pass. Its strength grows towards both ends of the band,
+  // so cards trail off into a chromatic glass flare as they leave and re-enter
+  // the frame. Output is premultiplied and transparent: the site shows through.
   var FS_POST = [
     'precision highp float;',
     'uniform sampler2D uScene;',
-    'uniform vec2 uRes; uniform vec2 uDir; uniform float uHalf; uniform float uUnit;',
-    'uniform float uStrength; uniform float uFlare; uniform float uHaze; uniform float uFloor;',
-    'uniform vec3 uBg;',
+    'uniform vec2 uRes; uniform vec2 uDir; uniform vec2 uCenter; uniform float uTPos; uniform float uTNeg; uniform float uUnit;',
+    'uniform float uStrength; uniform float uFlare; uniform float uHaze; uniform float uStart; uniform float uStepped;',
     'varying vec2 vUv;',
     'vec4 S(vec2 px){',
     '  vec2 uv = vec2(px.x / uRes.x, 1.0 - px.y / uRes.y);',
-    '  vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));',
-    '  return texture2D(uScene, uv) * inside.x * inside.y;',
+    '  vec2 ins = step(vec2(0.0), uv) * step(uv, vec2(1.0));',
+    '  return texture2D(uScene, uv) * ins.x * ins.y;',
     '}',
-    'vec3 spectrum(float x){ return clamp(abs(fract(x + vec3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }',
     'void main(){',
     '  vec2 px = vec2(vUv.x, 1.0 - vUv.y) * uRes;',
-    '  vec2 p = px - 0.5 * uRes;',
-    '  float d = dot(p, uDir) / uHalf;',
-    '  float e = smoothstep(0.5, 1.1, abs(d)) * uStrength;',
+    '  vec2 p = px - uCenter;',
+    '  float da = dot(p, uDir);',
+    '  float d = da >= 0.0 ? da / uTPos : da / uTNeg;',
+    '  float e = smoothstep(uStart, 1.08, abs(d)) * uStrength;',
     '  vec4 col = texture2D(uScene, vUv);',
-    '  if (e > 0.003) {',
-    '    vec2 outward = uDir * sign(d);',
-    '    vec2 perp = vec2(-uDir.y, uDir.x);',
-    '    float along = dot(p, perp);',
-    '    float flute = sin(along / (uUnit * 0.05) * 6.2832);',
-    '    vec2 base = px + perp * flute * e * e * uUnit * 0.0025;',
-    '    float len = e * uFlare * uUnit * 0.6;',
-    '    float disp = e * uUnit * (0.004 + 0.008 * uHaze);',
-    '    vec3 acc = vec3(0.0); float aAcc = 0.0; float wSum = 0.0;',
-    '    for (int i = 0; i < 9; i++) {',
-    '      float t = float(i) / 8.0;',
-    '      float w = 1.0 - 0.65 * t;',
-    '      vec2 o = -outward * len * t;',
-    '      vec4 r = S(base + o + perp * disp);',
-    '      vec4 g = S(base + o * 1.07);',
-    '      vec4 b = S(base + o * 1.14 - perp * disp);',
-    '      acc += vec3(r.r, g.g, b.b) * w;',
-    '      aAcc += max(r.a, max(g.a, b.a)) * w;',
+    '  if (e > 0.002) {',
+    '    vec2 outward = uDir * sign(da);',
+    '    float len = e * (0.55 + 0.45 * e) * uFlare * uUnit * 0.42;',
+    '    float ca = 0.05 + uHaze * 0.11;',
+    '    vec4 acc = vec4(0.0); float wSum = 0.0;',
+    '    for (int i = 0; i < 18; i++) {',
+    '      float t = float(i) / 17.0;',
+    '      float ts = mix(t, floor(t * 6.0 + 0.5) / 6.0, uStepped);',
+    '      float w = mix(exp(-2.4 * t), 1.0 - 0.55 * t, uStepped);',
+    '      vec2 o = -outward * len * ts;',
+    '      vec4 r = S(px + o * (1.0 - ca));',
+    '      vec4 g = S(px + o);',
+    '      vec4 b = S(px + o * (1.0 + ca));',
+    '      acc += vec4(r.r, g.g, b.b, (r.a + g.a + b.a) / 3.0) * w;',
     '      wSum += w;',
     '    }',
-    '    acc /= wSum; aAcc /= wSum;',
-    '    float alpha = clamp(aAcc * 1.7, 0.0, 1.0);',
-    '    vec3 rgb = aAcc > 0.0001 ? acc / aAcc : vec3(0.0);',
-    '    vec4 smear = vec4(clamp(rgb, 0.0, 1.0) * alpha, alpha);',
-    '    float step0 = uUnit * 0.012;',
-    '    float edge = abs(S(base - outward * step0).a - S(base + outward * step0).a);',
-    '    edge += abs(S(base - perp * step0).a - S(base + perp * step0).a) * 0.6;',
-    '    vec3 fl = spectrum(d * 1.3 + along / uUnit * 0.35);',
-    '    float fAmt = clamp(edge, 0.0, 1.0) * e * 0.32 * uFlare;',
-    '    smear.rgb += fl * fAmt;',
-    '    smear.a = max(smear.a, fAmt * 0.6);',
-    '    smear.rgb = mix(smear.rgb, vec3(smear.a), 0.16 * uHaze * e);',
-    '    smear.rgb += spectrum(d * 0.7 + 0.15) * 0.07 * uHaze * e * smear.a;',
+    '    acc /= wSum;',
+    '    float a = clamp(acc.a * 1.3, 0.0, 1.0);',
+    '    vec3 rgb = acc.a > 0.0001 ? clamp(acc.rgb / acc.a, 0.0, 1.0) : vec3(0.0);',
+    '    vec4 smear = vec4(rgb * a, a);',
+    '    smear.rgb = mix(smear.rgb, vec3(smear.a), 0.1 * uHaze * e);',
+    '    smear *= 1.0 - 0.5 * smoothstep(0.75, 1.5, e);',
     '    col = mix(col, smear, smoothstep(0.0, 0.3, e));',
     '  }',
-    '  vec3 bg = uBg * (1.0 - uFloor * 0.075 * (1.0 - smoothstep(0.0, 0.5, vUv.y)));',
-    '  gl_FragColor = vec4(min(col.rgb, vec3(1.0)) + bg * (1.0 - clamp(col.a, 0.0, 1.0)), 1.0);',
+    '  gl_FragColor = col;',
     '}'
   ].join('\n');
 
@@ -324,12 +314,15 @@
 
   Carousel.prototype.initGL = function () {
     if (!this.canvas) return false;
-    var opts = { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, powerPreference: 'high-performance' };
-    var gl = this.canvas.getContext('webgl', opts) || this.canvas.getContext('experimental-webgl', opts);
+    var opts = { alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, powerPreference: 'high-performance' };
+    var gl = this.canvas.getContext('webgl2', opts);
+    this.gl2 = !!gl;
+    if (!gl) gl = this.canvas.getContext('webgl', opts) || this.canvas.getContext('experimental-webgl', opts);
     if (!gl) return false;
+    this.aniso = gl.getExtension('EXT_texture_filter_anisotropic') || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
     try {
       this.pCard = program(gl, VS_CARD, FS_CARD, ['uRes', 'uCenter', 'uSize', 'uRot', 'uTex', 'uUvScale', 'uRadius', 'uOpacity']);
-      this.pPost = program(gl, VS_POST, FS_POST, ['uScene', 'uRes', 'uDir', 'uHalf', 'uUnit', 'uStrength', 'uFlare', 'uHaze', 'uFloor', 'uBg']);
+      this.pPost = program(gl, VS_POST, FS_POST, ['uScene', 'uRes', 'uDir', 'uCenter', 'uTPos', 'uTNeg', 'uUnit', 'uStrength', 'uFlare', 'uHaze', 'uStart', 'uStepped']);
     } catch (e) {
       if (window.console) console.warn('[DAY Glass Carousel] WebGL fallback:', e);
       return false;
@@ -367,6 +360,12 @@
     gl.bindTexture(gl.TEXTURE_2D, it.tex);
     try {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      if (this.gl2) {
+        // Mipmaps keep images and video crisp when they are drawn smaller than their pixels.
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        if (this.aniso) gl.texParameterf(gl.TEXTURE_2D, this.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      }
       it.texW = w; it.texH = h; it.ready = true;
       return true;
     } catch (e) {
@@ -378,7 +377,7 @@
 
   /* Max card side in device px, used to size textures sensibly. */
   Carousel.prototype.texSide = function (it) {
-    return clamp(Math.max(it.w, it.h) * this.dpr * (1 + this.cfg.layout.growth) * 1.15, 64, 2048);
+    return clamp(Math.max(it.w, it.h) * this.dpr * (1 + num(this.cfg.layout.growth, 0.35)) * 1.25, 64, this.maxTex || 2048);
   };
 
   Carousel.prototype.cardCanvasSize = function (it) {
@@ -398,7 +397,9 @@
     var self = this;
     function done() {
       if (self.destroyed || !img.naturalWidth) return;
-      var c = downscale(img, img.naturalWidth, img.naturalHeight, self.texSide(it));
+      it.builtSide = self.texSide(it);
+      it.srcImg = img;
+      var c = downscale(img, img.naturalWidth, img.naturalHeight, it.builtSide);
       if (self.upload(it, c, c.width, c.height) && cb) cb();
     }
     if (img.complete && img.naturalWidth) done();
@@ -488,12 +489,12 @@
     var r = this.root.getBoundingClientRect();
     var w = Math.max(1, r.width), h = Math.max(1, r.height);
     var mobile = isMobile();
-    var dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 1.75);
-    dpr = Math.min(dpr, Math.sqrt(4.2e6 / (w * h)));
-    var changed = w !== this.w || h !== this.h || dpr !== this.dpr;
-    this.w = w; this.h = h; this.dpr = dpr; this.mobile = mobile;
-    var bgStr = getComputedStyle(this.root).backgroundColor;
-    this.bg = parseColor(bgStr, parseColor(this.cfg.stage.bg, [0.925, 0.925, 0.914]));
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = Math.max(1, Math.min(dpr, Math.sqrt((mobile ? 4e6 : 10e6) / (w * h))));
+    var device = this.device();
+    var changed = w !== this.w || h !== this.h || dpr !== this.dpr || device !== this.deviceName;
+    this.w = w; this.h = h; this.dpr = dpr; this.mobile = mobile; this.deviceName = device;
+    if (this.gl && !this.maxTex) this.maxTex = Math.min(4096, this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE));
     if (!changed && this.instances) return;
     this.layout();
     if (this.gl) {
@@ -510,7 +511,10 @@
       this.regenTimer = setTimeout(function () {
         if (self.destroyed) return;
         self.items.forEach(function (it) {
-          if (!it.tex || (it.type !== 'text' && it.type !== 'placeholder')) return;
+          if (!it.tex) return;
+          // Images: rebuild when the card got noticeably larger (resize, zoom, other screen).
+          if (it.srcImg && !it.playing && self.texSide(it) > (it.builtSide || 0) * 1.2) { self.loadImage(it, it.srcImg); return; }
+          if (it.type !== 'text' && it.type !== 'placeholder') return;
           var sz = self.cardCanvasSize(it);
           if (it.genKey !== Math.round(sz[0]) + 'x' + Math.round(sz[1])) self.renderGenerated(it);
         });
@@ -519,13 +523,48 @@
     }
   };
 
-  /* Card sizes, the diagonal and the conveyor slots. */
+  /* Elementor breakpoint the carousel is shown at. */
+  Carousel.prototype.device = function () {
+    var mob = 767, tab = 1024, vw = window.innerWidth;
+    try {
+      var bp = window.elementorFrontend && elementorFrontend.config.responsive.activeBreakpoints;
+      if (bp && bp.mobile) mob = bp.mobile.value;
+      if (bp && bp.tablet) tab = bp.tablet.value;
+    } catch (e) {}
+    return vw <= mob ? 'mobile' : (vw <= tab ? 'tablet' : 'desktop');
+  };
+
+  /* Direction, offset and card scale for the current breakpoint (mobile inherits tablet inherits desktop). */
+  Carousel.prototype.resp = function () {
+    var R = this.cfg.layout.responsive || {}, d = R.desktop || {}, t = merge(d, R.tablet || {}), m = merge(t, R.mobile || {});
+    return this.deviceName === 'mobile' ? m : (this.deviceName === 'tablet' ? t : d);
+  };
+
+  /* Card sizes, the band and the conveyor slots. */
   Carousel.prototype.layout = function () {
-    var W = this.w, H = this.h, L = this.cfg.layout;
-    var ang = clamp(Math.atan2(H, W), 34 * DEG, 52 * DEG);
+    var W = this.w, H = this.h, L = this.cfg.layout, R = this.resp();
+    var auto = clamp(Math.atan2(H, W), 34 * DEG, 52 * DEG), ang;
+    switch (R.direction) {
+      case 'up': ang = -auto; break;
+      case 'horizontal': ang = 0; break;
+      case 'vertical': ang = 90 * DEG; break;
+      case 'custom': ang = clamp(num(R.angle, 40), -90, 90) * DEG; break;
+      default: ang = auto;
+    }
     var dir = [Math.cos(ang), Math.sin(ang)];
-    var unit = Math.min(H, W * 1.2) * num(L.scale, 1);
-    var tEdge = Math.min((W / 2) / dir[0], (H / 2) / dir[1]);
+    if (Math.abs(dir[0]) < 1e-4) dir[0] = 0;
+    if (Math.abs(dir[1]) < 1e-4) dir[1] = 0;
+    var cx = W / 2 + num(R.ox, 0) / 100 * W, cy = H / 2 + num(R.oy, 0) / 100 * H;
+    // Distance from the band's centre to the frame edge, forwards and backwards.
+    function reach(sx, sy) {
+      var t = Infinity;
+      if (sx * dir[0] > 0) t = Math.min(t, (sx > 0 ? W - cx : cx) / Math.abs(dir[0]));
+      if (sy * dir[1] > 0) t = Math.min(t, (sy > 0 ? H - cy : cy) / Math.abs(dir[1]));
+      return Math.max(t === Infinity ? Math.max(W, H) / 2 : t, Math.min(W, H) * 0.2);
+    }
+    var tPos = reach(dir[0], dir[1]), tNeg = reach(-dir[0], -dir[1]);
+    var tEdge = Math.max(tPos, tNeg);
+    var unit = Math.min(H, W * 1.2) * num(L.scale, 1) * num(R.scale, 1);
     var gap = num(L.gap, -8) / 100 * unit;
     var maxDim = 0;
 
@@ -552,7 +591,8 @@
     }
     this.loopLen = total;
     this.instances = inst;
-    this.dir = dir; this.unit = unit; this.tEdge = tEdge; this.maxDim = maxDim;
+    this.dir = dir; this.unit = unit; this.tEdge = tEdge; this.tPos = tPos; this.tNeg = tNeg;
+    this.cx = cx; this.cy = cy; this.maxDim = maxDim; this.tiltSign = ang < -1e-4 ? -1 : 1;
 
     // Keep the same card centred when the layout changes.
     var k = ((this.stepIndex % inst.length) + inst.length) % inst.length;
@@ -563,19 +603,19 @@
   /* Position of one card instance for the current offset. */
   Carousel.prototype.place = function (ins) {
     var L = this.cfg.layout, Ltot = this.loopLen;
-    var s = ins.pos - this.offset;
+    var s = this.cfg.motion.reverse ? this.offset - ins.pos : ins.pos - this.offset;
     s = ((s + Ltot / 2) % Ltot + Ltot) % Ltot - Ltot / 2;
-    var u = s / this.tEdge, au = Math.min(Math.abs(u), 1.5);
+    var u = s / (s >= 0 ? this.tPos : this.tNeg), au = Math.min(Math.abs(u), 1.5);
     var grow = 1 + num(L.growth, 0.35) * au * au;
     var spread = s * (1 + num(L.growth, 0.35) * 0.35 * au * au);
     var jit = num(L.jitter, 1);
     var perp = [-this.dir[1], this.dir[0]];
-    var po = ins.jit * this.unit * 0.035 * jit;
+    var po = ins.jit * this.unit * 0.035 * jit - num(L.curve, 0) * this.unit * 0.9 * Math.min(u * u, 2.25);
     return {
-      s: s,
-      x: this.w / 2 + this.dir[0] * spread + perp[0] * po,
-      y: this.h / 2 + this.dir[1] * spread + perp[1] * po,
-      rot: num(L.tilt, 20) * DEG * Math.pow(au, 1.25) + ins.rj * 2.5 * DEG * jit,
+      s: s, u: u,
+      x: this.cx + this.dir[0] * spread + perp[0] * po,
+      y: this.cy + this.dir[1] * spread + perp[1] * po,
+      rot: this.tiltSign * num(L.tilt, 20) * DEG * Math.pow(au, 1.25) + ins.rj * 2.5 * DEG * jit,
       scale: grow
     };
   };
@@ -628,11 +668,11 @@
     if (t - this.videoCheck < 400) return;
     this.videoCheck = t;
     var max = this.mobile ? num(this.cfg.video.maxMobile, 1) : num(this.cfg.video.max, 3);
-    var best = {}, self = this, limit = this.tEdge * 1.05;
+    var best = {}, self = this;
     this.instances.forEach(function (ins) {
       if (!ins.item.video) return;
-      var s = Math.abs(self.place(ins).s);
-      if (s > limit + ins.item.ext / 2) return;
+      var pl = self.place(ins), s = Math.abs(pl.s);
+      if (Math.abs(pl.u) > 1.05 + ins.item.ext / 2 / self.tEdge) return;
       if (!(ins.item.index in best) || s < best[ins.item.index]) best[ins.item.index] = s;
     });
     var wanted = Object.keys(best).sort(function (a, b) { return best[a] - best[b]; }).slice(0, Math.max(0, max));
@@ -664,14 +704,23 @@
       var fresh = 'requestVideoFrameCallback' in v ? it.videoFrame : (self.frameNo % 2 === 0);
       if (!fresh) return;
       it.videoFrame = false;
-      self.upload(it, v, v.videoWidth, v.videoHeight);
+      // Draw the frame into a card-sized canvas: smaller upload, and mipmaps stay cheap.
+      var side = self.texSide(it), k = Math.min(1, side / Math.max(v.videoWidth, v.videoHeight));
+      var vw = Math.max(2, Math.round(v.videoWidth * k)), vh = Math.max(2, Math.round(v.videoHeight * k));
+      if (!it.vcanvas || it.vcanvas.width !== vw || it.vcanvas.height !== vh) {
+        it.vcanvas = makeCanvas(vw, vh);
+        it.vctx = it.vcanvas.getContext('2d');
+        it.vctx.imageSmoothingEnabled = true; it.vctx.imageSmoothingQuality = 'high';
+      }
+      it.vctx.drawImage(v, 0, 0, vw, vh);
+      self.upload(it, it.vcanvas, vw, vh);
     });
 
     // Cards → offscreen buffer. Cards nearer the ends are drawn last (on top).
-    var list = [], limit = this.tEdge * 1.25 + this.maxDim * 1.6;
+    var list = [], limit = this.maxDim * 1.6;
     this.instances.forEach(function (ins) {
       var p = self.place(ins);
-      if (Math.abs(p.s) <= limit) { p.ins = ins; list.push(p); }
+      if (Math.abs(p.s) <= (p.s >= 0 ? self.tPos : self.tNeg) * 1.25 + limit) { p.ins = ins; list.push(p); }
     });
     list.sort(function (a, b) { return Math.abs(a.s) - Math.abs(b.s); });
 
@@ -708,19 +757,23 @@
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, cw, ch);
     gl.disable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     var Q = this.pPost, G = cfg.glass;
     gl.useProgram(Q.p);
     gl.bindTexture(gl.TEXTURE_2D, this.fboTex);
     gl.uniform1i(Q.u.uScene, 0);
     gl.uniform2f(Q.u.uRes, cw, ch);
     gl.uniform2f(Q.u.uDir, this.dir[0], this.dir[1]);
-    gl.uniform1f(Q.u.uHalf, this.tEdge * dpr);
+    gl.uniform2f(Q.u.uCenter, this.cx * dpr, this.cy * dpr);
+    gl.uniform1f(Q.u.uTPos, this.tPos * dpr);
+    gl.uniform1f(Q.u.uTNeg, this.tNeg * dpr);
     gl.uniform1f(Q.u.uUnit, this.unit * dpr);
     gl.uniform1f(Q.u.uStrength, clamp(num(G.strength, 1), 0, 3));
     gl.uniform1f(Q.u.uFlare, clamp(num(G.flare, 1), 0, 3));
     gl.uniform1f(Q.u.uHaze, clamp(num(G.haze, 1), 0, 3));
-    gl.uniform1f(Q.u.uFloor, cfg.stage.floor ? 1 : 0);
-    gl.uniform3f(Q.u.uBg, this.bg[0], this.bg[1], this.bg[2]);
+    gl.uniform1f(Q.u.uStart, clamp(num(G.start, 0.55), 0.1, 0.95));
+    gl.uniform1f(Q.u.uStepped, G.style === 'stepped' ? 1 : 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 
@@ -749,7 +802,7 @@
     });
     this.items.forEach(function (it) {
       var p = used[it.index], li = it.li;
-      if (!p || Math.abs(p.s) > self.tEdge + it.ext) { li.style.display = 'none'; return; }
+      if (!p || Math.abs(p.u) > 1 + it.ext / self.tEdge) { li.style.display = 'none'; return; }
       li.style.display = '';
       li.style.width = (it.w * p.scale) + 'px';
       li.style.height = (it.h * p.scale) + 'px';
