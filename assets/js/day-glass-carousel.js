@@ -1,5 +1,5 @@
 /*!
- * DAY Glass Carousel v1.2.0
+ * DAY Glass Carousel v1.2.1
  * Diagonal WebGL carousel with a glass exit effect.
  * (c) DAY Studio AB – https://studioday.se
  */
@@ -16,7 +16,7 @@
     glitch: { mode: 'off', strength: 1, start: 0.7, rate: 0.5, tempo: 12, block: 36, split: 1 },
     motion: { mode: 'step', speed: 1, playing: true, reverse: false },
     layout: {
-      scale: 1, gap: -8, tilt: 20, growth: 0.35, jitter: 1, curve: 0,
+      scale: 1, gap: -8, tilt: 20, growth: 0.35, jitter: 1, curve: 0, stack: 'entering',
       responsive: { desktop: { direction: 'down', angle: 40, ox: 0, oy: 0, scale: 1 } }
     },
     stage: { radius: 0 },
@@ -757,13 +757,15 @@
       self.upload(it, it.vcanvas, vw, vh);
     });
 
-    // Cards → offscreen buffer. Cards nearer the ends are drawn last (on top).
+    // Cards → offscreen buffer, in a fixed order along the band, so two cards never swap which one is on top.
     var list = [], limit = this.maxDim * 1.6;
     this.instances.forEach(function (ins) {
       var p = self.place(ins);
       if (Math.abs(p.s) <= (p.s >= 0 ? self.tPos : self.tNeg) * 1.25 + limit) { p.ins = ins; list.push(p); }
     });
-    list.sort(function (a, b) { return Math.abs(a.s) - Math.abs(b.s); });
+    // Without reverse, cards enter at the high end of s and leave at the low end.
+    var front = (cfg.layout.stack === 'leaving' ? -1 : 1) * (cfg.motion.reverse ? -1 : 1);
+    list.sort(function (a, b) { return (a.s - b.s) * front; });
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.viewport(0, 0, cw, ch);
@@ -860,7 +862,7 @@
       li.style.left = (p.x - it.w * p.scale / 2) + 'px';
       li.style.top = (p.y - it.h * p.scale / 2) + 'px';
       li.style.transform = 'rotate(' + (p.rot / DEG).toFixed(2) + 'deg)';
-      li.style.zIndex = String(100 + Math.round(Math.abs(p.s) / 10));
+      li.style.zIndex = String(1000 + Math.round(p.s / 10) * (self.cfg.layout.stack === 'leaving' ? -1 : 1) * (self.cfg.motion.reverse ? -1 : 1));
       li.style.borderRadius = radius ? radius + 'px' : '';
       if (it.type === 'placeholder') li.style.background = it.tone;
     });

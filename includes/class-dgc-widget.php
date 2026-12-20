@@ -382,6 +382,20 @@ class Widget extends Widget_Base {
 		/* Layout --------------------------------------------------------- */
 		$this->start_controls_section( 'section_layout', array( 'label' => 'Riktning och layout' ) );
 
+		$this->add_control(
+			'stack',
+			array(
+				'label'       => 'Överlappning',
+				'type'        => Controls_Manager::SELECT,
+				'default'     => 'entering',
+				'options'     => array(
+					'entering' => 'Kort på väg in ligger överst',
+					'leaving'  => 'Kort på väg ut ligger överst',
+				),
+				'description' => 'Ordningen är fast längs bandet, så korten byter aldrig plats i djupled.',
+			)
+		);
+
 		$this->add_responsive_control(
 			'direction',
 			array(
@@ -708,6 +722,7 @@ class Widget extends Widget_Base {
 				'growth'     => $this->size_of( $s, 'growth', 0.35 ),
 				'jitter'     => $this->size_of( $s, 'jitter', 1 ),
 				'curve'      => $this->size_of( $s, 'curve', 0 ),
+				'stack'      => ( isset( $s['stack'] ) && 'leaving' === $s['stack'] ) ? 'leaving' : 'entering',
 				'responsive' => array(),
 			),
 			'stage'  => array(

@@ -1,12 +1,12 @@
 {
-  "version": "1.2.0",
-  "package": "https://raw.githubusercontent.com/daystudioab/day-glass-carousel/main/dist/day-glass-carousel-1.2.0.zip",
-  "sha256": "666c04a5012753c0fdace88803ff3fd7fe9baf3a5e06d43d55565d411ee5bed4",
+  "version": "1.2.1",
+  "package": "https://raw.githubusercontent.com/daystudioab/day-glass-carousel/main/dist/day-glass-carousel-1.2.1.zip",
+  "sha256": "08d7e2f9db7b0e0e70320a9258c0fbca96c6026a06444103c5ba4d06b2e95b7b",
   "requires": "6.0",
   "requires_php": "7.4",
   "date": "2026-12-20",
   "changes": [
-    "Glitch i bandets ändar: RGB-förskjutning, digitala rutor eller båda, med egna reglage",
-    "Uppdatering från GitHub via Sök efter uppdatering"
+    "Korten har fast ordning i djupled och byter inte längre överlappning när de passerar mitten",
+    "Nytt val för vilken ände som ligger överst"
   ]
 }
