@@ -50,7 +50,7 @@ class Widget extends Widget_Base {
 	/* Controls                                                           */
 	/* ------------------------------------------------------------------ */
 
-	private function slider( $id, $label, $min, $max, $step, $default, $description = '' ) {
+	private function slider( $id, $label, $min, $max, $step, $default, $description = '', $condition = array() ) {
 		$args = array(
 			'label'   => $label,
 			'type'    => Controls_Manager::SLIDER,
@@ -59,6 +59,9 @@ class Widget extends Widget_Base {
 		);
 		if ( $description ) {
 			$args['description'] = $description;
+		}
+		if ( $condition ) {
+			$args['condition'] = $condition;
 		}
 		$this->add_control( $id, $args );
 	}
@@ -309,6 +312,32 @@ class Widget extends Widget_Base {
 		$this->slider( 'flare_length', 'Flarelängd', 0, 2, 0.05, 1 );
 		$this->slider( 'colour_haze', 'Färgsplittring', 0, 2, 0.05, 1 );
 		$this->slider( 'glass_start', 'Var effekten börjar', 0.2, 0.9, 0.05, 0.55, 'Lägre värde ger glas längre in mot mitten.' );
+		$this->end_controls_section();
+
+		/* Glitch --------------------------------------------------------- */
+		$this->start_controls_section( 'section_glitch', array( 'label' => 'Glitch' ) );
+		$this->add_control(
+			'glitch_mode',
+			array(
+				'label'       => 'Effekt',
+				'type'        => Controls_Manager::SELECT,
+				'default'     => 'off',
+				'options'     => array(
+					'off'    => 'Av',
+					'rgb'    => 'RGB-förskjutning',
+					'blocks' => 'Digitala rutor',
+					'both'   => 'Båda',
+				),
+				'description' => 'Syns bara i bandets två ändar, där korten är på väg in eller ut.',
+			)
+		);
+		$on = array( 'glitch_mode!' => 'off' );
+		$this->slider( 'glitch_strength', 'Styrka', 0, 2, 0.05, 1, '', $on );
+		$this->slider( 'glitch_start', 'Var den börjar', 0.3, 0.95, 0.05, 0.7, 'Lägre värde drar effekten längre in mot mitten.', $on );
+		$this->slider( 'glitch_rate', 'Hur ofta', 0, 1, 0.05, 0.5, '0 ger bara en svag rest, 1 ger glitch hela tiden.', $on );
+		$this->slider( 'glitch_tempo', 'Tempo (byten per sekund)', 2, 30, 1, 12, '', $on );
+		$this->slider( 'glitch_block', 'Rut- och radstorlek (px)', 8, 120, 2, 36, '', $on );
+		$this->slider( 'glitch_split', 'Färgseparation', 0, 2, 0.05, 1, 'Hur långt rött och blått dras isär. Gäller RGB-förskjutning.', array( 'glitch_mode' => array( 'rgb', 'both' ) ) );
 		$this->end_controls_section();
 
 		/* Motion --------------------------------------------------------- */
@@ -656,6 +685,15 @@ class Widget extends Widget_Base {
 				'flare'    => $this->size_of( $s, 'flare_length', 1 ),
 				'haze'     => $this->size_of( $s, 'colour_haze', 1 ),
 				'start'    => $this->size_of( $s, 'glass_start', 0.55 ),
+			),
+			'glitch' => array(
+				'mode'     => ( isset( $s['glitch_mode'] ) && in_array( $s['glitch_mode'], array( 'rgb', 'blocks', 'both' ), true ) ) ? $s['glitch_mode'] : 'off',
+				'strength' => $this->size_of( $s, 'glitch_strength', 1 ),
+				'start'    => $this->size_of( $s, 'glitch_start', 0.7 ),
+				'rate'     => $this->size_of( $s, 'glitch_rate', 0.5 ),
+				'tempo'    => $this->size_of( $s, 'glitch_tempo', 12 ),
+				'block'    => $this->size_of( $s, 'glitch_block', 36 ),
+				'split'    => $this->size_of( $s, 'glitch_split', 1 ),
 			),
 			'motion' => array(
 				'mode'    => ( isset( $s['motion_mode'] ) && 'continuous' === $s['motion_mode'] ) ? 'continuous' : 'step',

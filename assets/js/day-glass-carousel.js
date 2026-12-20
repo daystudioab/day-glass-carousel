@@ -1,5 +1,5 @@
 /*!
- * DAY Glass Carousel v1.1.0
+ * DAY Glass Carousel v1.2.0
  * Diagonal WebGL carousel with a glass exit effect.
  * (c) DAY Studio AB – https://studioday.se
  */
@@ -13,6 +13,7 @@
 
   var DEFAULTS = {
     glass: { strength: 1, flare: 1, haze: 1, style: 'smooth', start: 0.55 },
+    glitch: { mode: 'off', strength: 1, start: 0.7, rate: 0.5, tempo: 12, block: 36, split: 1 },
     motion: { mode: 'step', speed: 1, playing: true, reverse: false },
     layout: {
       scale: 1, gap: -8, tilt: 20, growth: 0.35, jitter: 1, curve: 0,
@@ -111,7 +112,11 @@
     'uniform sampler2D uScene;',
     'uniform vec2 uRes; uniform vec2 uDir; uniform vec2 uCenter; uniform float uTPos; uniform float uTNeg; uniform float uUnit;',
     'uniform float uStrength; uniform float uFlare; uniform float uHaze; uniform float uStart; uniform float uStepped;',
+    // Glitch: x = strength, y = where it starts, z = how often, w = block size in px.
+    'uniform vec4 uGlitch; uniform vec3 uGMode; uniform float uTick;',
     'varying vec2 vUv;',
+    'float h1(float n){ return fract(sin(n * 127.1 + 311.7) * 43758.5453); }',
+    'float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
     'vec4 S(vec2 px){',
     '  vec2 uv = vec2(px.x / uRes.x, 1.0 - px.y / uRes.y);',
     '  vec2 ins = step(vec2(0.0), uv) * step(uv, vec2(1.0));',
@@ -123,7 +128,43 @@
     '  float da = dot(p, uDir);',
     '  float d = da >= 0.0 ? da / uTPos : da / uTNeg;',
     '  float e = smoothstep(uStart, 1.08, abs(d)) * uStrength;',
-    '  vec4 col = texture2D(uScene, vUv);',
+    // Glitch, only towards the two ends of the band. It comes in short bursts,
+    // with a faint residue between them, and holds each state for one tick.
+    '  vec2 gOff = vec2(0.0); vec2 gSplit = vec2(0.0); float gCut = 1.0;',
+    '  float ge = smoothstep(uGlitch.y, 1.05, abs(d)) * uGlitch.x;',
+    '  if (ge > 0.002) {',
+    '    float burst = step(1.0 - uGlitch.z, h1(uTick * 0.37 + 5.0));',
+    '    float amp = ge * mix(0.12, 1.0, burst);',
+    '    float bs = max(uGlitch.w, 4.0);',
+    '    if (uGMode.x > 0.5) {',
+    // RGB: thin horizontal slices slide sideways and the colour channels part.
+    '      float slice = floor(px.y / (bs * 0.45));',
+    '      float pick = step(1.0 - 0.55 * amp, h2(vec2(slice, uTick)));',
+    '      float slide = (h2(vec2(slice + 17.0, uTick)) * 2.0 - 1.0) * pick;',
+    '      gOff.x += slide * amp * uUnit * 0.09;',
+    '      gSplit = vec2(1.0, 0.15 * (h1(uTick) - 0.5)) * amp * uUnit * 0.016 * uGMode.z * (0.4 + 0.6 * pick);',
+    '    }',
+    '    if (uGMode.y > 0.5) {',
+    // Blocks: a grid where some cells jump, some turn to coarse pixels and a few drop out.
+    '      vec2 cell = floor(px / vec2(bs * 1.7, bs));',
+    '      float r = h2(cell + vec2(uTick * 1.3, uTick * 0.7));',
+    '      float on = step(1.0 - 0.5 * amp, r);',
+    '      vec2 jump = vec2(h2(cell + uTick + 3.0), h2(cell + uTick + 9.0)) - 0.5;',
+    '      gOff += jump * vec2(2.4, 0.5) * bs * on;',
+    '      float coarse = max(bs * 0.22, 3.0);',
+    '      vec2 snapped = (floor((px + gOff) / coarse) + 0.5) * coarse - px;',
+    '      gOff = mix(gOff, snapped, on * step(0.5, h2(cell + uTick + 21.0)));',
+    '      gCut = 1.0 - on * step(0.86, h2(cell + uTick + 33.0));',
+    '    }',
+    '  }',
+    '  vec2 q = px + gOff;',
+    '  vec4 col;',
+    '  if (ge > 0.002) {',
+    '    vec4 r = S(q + gSplit); vec4 g = S(q); vec4 b = S(q - gSplit);',
+    '    col = vec4(r.r, g.g, b.b, max(g.a, max(r.a, b.a)));',
+    '  } else {',
+    '    col = texture2D(uScene, vUv);',
+    '  }',
     '  if (e > 0.002) {',
     '    vec2 outward = uDir * sign(da);',
     '    float len = e * (0.55 + 0.45 * e) * uFlare * uUnit * 0.42;',
@@ -134,9 +175,9 @@
     '      float ts = mix(t, floor(t * 6.0 + 0.5) / 6.0, uStepped);',
     '      float w = mix(exp(-2.4 * t), 1.0 - 0.55 * t, uStepped);',
     '      vec2 o = -outward * len * ts;',
-    '      vec4 r = S(px + o * (1.0 - ca));',
-    '      vec4 g = S(px + o);',
-    '      vec4 b = S(px + o * (1.0 + ca));',
+    '      vec4 r = S(q + o * (1.0 - ca) + gSplit);',
+    '      vec4 g = S(q + o);',
+    '      vec4 b = S(q + o * (1.0 + ca) - gSplit);',
     '      acc += vec4(r.r, g.g, b.b, (r.a + g.a + b.a) / 3.0) * w;',
     '      wSum += w;',
     '    }',
@@ -148,7 +189,7 @@
     '    smear *= 1.0 - 0.5 * smoothstep(0.75, 1.5, e);',
     '    col = mix(col, smear, smoothstep(0.0, 0.3, e));',
     '  }',
-    '  gl_FragColor = col;',
+    '  gl_FragColor = col * gCut;',
     '}'
   ].join('\n');
 
@@ -322,7 +363,7 @@
     this.aniso = gl.getExtension('EXT_texture_filter_anisotropic') || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
     try {
       this.pCard = program(gl, VS_CARD, FS_CARD, ['uRes', 'uCenter', 'uSize', 'uRot', 'uTex', 'uUvScale', 'uRadius', 'uOpacity']);
-      this.pPost = program(gl, VS_POST, FS_POST, ['uScene', 'uRes', 'uDir', 'uCenter', 'uTPos', 'uTNeg', 'uUnit', 'uStrength', 'uFlare', 'uHaze', 'uStart', 'uStepped']);
+      this.pPost = program(gl, VS_POST, FS_POST, ['uScene', 'uRes', 'uDir', 'uCenter', 'uTPos', 'uTNeg', 'uUnit', 'uStrength', 'uFlare', 'uHaze', 'uStart', 'uStepped', 'uGlitch', 'uGMode', 'uTick']);
     } catch (e) {
       if (window.console) console.warn('[DAY Glass Carousel] WebGL fallback:', e);
       return false;
@@ -774,6 +815,16 @@
     gl.uniform1f(Q.u.uHaze, clamp(num(G.haze, 1), 0, 3));
     gl.uniform1f(Q.u.uStart, clamp(num(G.start, 0.55), 0.1, 0.95));
     gl.uniform1f(Q.u.uStepped, G.style === 'stepped' ? 1 : 0);
+    var X = cfg.glitch || {}, gm = X.mode;
+    var gOn = gm === 'rgb' || gm === 'blocks' || gm === 'both';
+    gl.uniform4f(Q.u.uGlitch,
+      gOn ? clamp(num(X.strength, 1), 0, 3) : 0,
+      clamp(num(X.start, 0.7), 0.1, 0.98),
+      clamp(num(X.rate, 0.5), 0, 1),
+      clamp(num(X.block, 36), 4, 240) * dpr);
+    gl.uniform3f(Q.u.uGMode, gm === 'rgb' || gm === 'both' ? 1 : 0, gm === 'blocks' || gm === 'both' ? 1 : 0, clamp(num(X.split, 1), 0, 3));
+    // The glitch holds each state for one tick, so it reads as digital steps, not as noise.
+    gl.uniform1f(Q.u.uTick, Math.floor((this.lastT || 0) / 1000 * clamp(num(X.tempo, 12), 1, 60)) % 4096);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 
@@ -864,5 +915,13 @@
     });
   });
 
-  window.DAYGlassCarousel = { init: init, boot: boot };
+  /* Change settings on a running carousel, e.g. set(el, { glitch: { mode: 'rgb', strength: 1.4 } }). */
+  function set(el, over) {
+    var c = el && el.__dgc;
+    if (!c) return;
+    c.cfg = merge(c.cfg, over);
+    if (!c.running) c.draw();
+  }
+
+  window.DAYGlassCarousel = { init: init, boot: boot, set: set };
 })();

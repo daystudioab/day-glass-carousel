@@ -3,7 +3,7 @@
  * Plugin Name:       DAY Glass Carousel
  * Plugin URI:        https://github.com/daystudioab/day-glass-carousel
  * Description:       Diagonal WebGL-karusell med glaseffekt för Elementor. Bilder, video och textkort i olika storlekar.
- * Version:           1.1.0
+ * Version:           1.2.0
  * Author:            DAY Studio AB
  * Author URI:        https://studioday.se
  * Requires at least: 6.0
@@ -11,16 +11,20 @@
  * Requires Plugins:  elementor
  * License:           GPL-2.0-or-later
  * Text Domain:       day-glass-carousel
+ * Update URI:        https://github.com/daystudioab/day-glass-carousel
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'DGC_VERSION', '1.1.0' );
+define( 'DGC_VERSION', '1.2.0' );
 define( 'DGC_FILE', __FILE__ );
 define( 'DGC_PATH', plugin_dir_path( __FILE__ ) );
 define( 'DGC_URL', plugin_dir_url( __FILE__ ) );
+
+require_once DGC_PATH . 'includes/class-dgc-updater.php';
+\DAY_Glass_Carousel\Updater::init();
 
 /**
  * Register assets. Elementor enqueues them only on pages that use the widget.

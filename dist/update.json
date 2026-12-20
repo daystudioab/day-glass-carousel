@@ -1,0 +1,12 @@
+{
+  "version": "1.2.0",
+  "package": "https://raw.githubusercontent.com/daystudioab/day-glass-carousel/main/dist/day-glass-carousel-1.2.0.zip",
+  "sha256": "666c04a5012753c0fdace88803ff3fd7fe9baf3a5e06d43d55565d411ee5bed4",
+  "requires": "6.0",
+  "requires_php": "7.4",
+  "date": "2026-12-20",
+  "changes": [
+    "Glitch i bandets ändar: RGB-förskjutning, digitala rutor eller båda, med egna reglage",
+    "Uppdatering från GitHub via Sök efter uppdatering"
+  ]
+}

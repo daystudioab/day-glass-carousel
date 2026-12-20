@@ -37,6 +37,7 @@ Bilder hämtas i storleken 1536 px från mediebiblioteket och skalas till kortet
 |---|---|
 | Hörntexter | Fem positioner. En e-postadress blir automatiskt en mailto-länk. Typsnitt och färg ställer du under Stil. |
 | Glas | Stil (mjuk glasflare eller stegade kopior), glasstyrka, flarelängd, färgsplittring och var effekten börjar. |
+| Glitch | Av, RGB-förskjutning, digitala rutor eller båda. Syns bara i bandets ändar. Styrka, var den börjar, hur ofta, tempo, rutstorlek och färgseparation. |
 | Rörelse | Spela/pausa, stegvis eller jämnt flöde, hastighet, vänd rörelseriktningen. |
 | Riktning och layout | Riktning per enhet (diagonal ↘, diagonal ↗, horisontell, vertikal eller egen vinkel), flytta bandet i sid- och höjdled, böj bandet, kortstorlek per enhet, avstånd, lutning och förstoring vid kanterna, spridning. |
 | Scen | Höjd per enhet (100 vh dator, 90 vh surfplatta, 85 vh mobil), valfri bakgrund (tom = sajtens), hörnradie, kant till kant, typsnitt i textkort. |
@@ -73,5 +74,6 @@ DAY Studio AB · [studioday.se](https://studioday.se)
 
 ## Versioner
 
+- **1.2.0** – Glitch i bandets ändar: RGB-förskjutning, digitala rutor eller båda, med egna reglage. Uppdatering från GitHub via Sök efter uppdatering i tilläggslistan (kräver att repot är publikt).
 - **1.1.0** – Genomskinlig bakgrund. Skarpare bilder och video (full upplösning, mipmaps). Reglage för riktning, egen vinkel, flytta och böja bandet, vänd rörelse och kortstorlek per enhet. Ny mjuk glasflare, med de stegade kopiorna kvar som val.
 - **1.0.0** – Första versionen.
