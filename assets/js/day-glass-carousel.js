@@ -1,5 +1,5 @@
 /*!
- * DAY Glass Carousel v1.3.0
+ * DAY Glass Carousel v1.4.0
  * Diagonal WebGL carousel with a glass exit effect.
  * (c) DAY Studio AB – https://studioday.se
  */
@@ -8,6 +8,8 @@
 
   var DEG = Math.PI / 180;
   var FORMATS = { '4:5': 0.8, '2:3': 2 / 3, '3:4': 0.75, '1:1': 1, '4:3': 4 / 3, '3:2': 1.5, '16:9': 16 / 9 };
+  var LONGEST = 1.7; // A very wide or tall image is made smaller, never cropped: longest side, in card sizes.
+  var FADE = 450; // How long an image takes to come up when it has loaded, in ms.
   var SIZES = { s: 0.2, m: 0.26, l: 0.34 };
   var TONES = ['#D8D4CC', '#2C2E30', '#BDB7AC', '#E6E3DC', '#9C968C', '#CFC9BF', '#5E5A55', '#C4BDB2'];
 
@@ -94,7 +96,8 @@
     '  float a = clamp(0.5 - d, 0.0, 1.0) * uOpacity;',
     '  vec2 uv = clamp((vLocal / uSize) * uUvScale + 0.5, 0.0, 1.0);',
     '  vec4 c = texture2D(uTex, uv);',
-    '  gl_FragColor = vec4(c.rgb * c.a * a, c.a * a);',
+    // Textures are premultiplied, so soft edges in transparent images blend without a dark rim.
+    '  gl_FragColor = c * a;',
     '}'
   ].join('\n');
 
@@ -280,8 +283,9 @@
     return c;
   }
 
-  function downscale(src, sw, sh, maxSide) {
-    var k = Math.min(1, maxSide / Math.max(sw, sh));
+  function downscale(src, sw, sh, maxSide, vector) {
+    var k = maxSide / Math.max(sw, sh);
+    if (!vector) k = Math.min(1, k); // SVG has no pixels of its own and may be drawn larger.
     if (k >= 1 && src instanceof HTMLCanvasElement) return src;
     var c = makeCanvas(sw * k, sh * k), x = c.getContext('2d');
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
@@ -308,7 +312,7 @@
 
     if (!this.items.length) return;
 
-    var staticMode = reducedMotion();
+    var self = this, staticMode = reducedMotion();
     if (!staticMode && this.initGL()) {
       root.classList.add('dgc--gl');
       this.observe();
@@ -318,6 +322,11 @@
     } else {
       root.classList.add('dgc--static');
       this.observeStatic();
+      this.items.forEach(function (it) {
+        if (!it.auto || !it.img) return;
+        var took = function () { self.setRatio(it, it.img.naturalWidth, it.img.naturalHeight); };
+        if (it.img.complete) took(); else it.img.addEventListener('load', took, { once: true });
+      });
       this.layoutStatic();
     }
   }
@@ -331,6 +340,7 @@
         index: i, li: li, type: type,
         size: SIZES[li.getAttribute('data-size')] ? li.getAttribute('data-size') : 'm',
         format: FORMATS[li.getAttribute('data-format')] ? li.getAttribute('data-format') : '4:5',
+        auto: li.getAttribute('data-format') === 'auto', ratio: num(li.getAttribute('data-ratio'), 0),
         tone: li.getAttribute('data-tone') || TONES[i % TONES.length],
         tex: null, texW: 1, texH: 1, source: null, ready: false
       };
@@ -351,6 +361,17 @@
       items.push(it);
     });
     return items;
+  };
+
+  /*
+   * A card that follows its image takes the image's own proportions. The server sends them along;
+   * when it does not know them, they come with the file, and the band is laid out again.
+   */
+  Carousel.prototype.setRatio = function (it, w, h) {
+    if (!it.auto || !w || !h || Math.abs(w / h - it.ratio) < 0.01 * (it.ratio || 1)) return;
+    it.ratio = w / h;
+    if (!this.w) return;
+    if (this.gl) { this.layout(); if (!this.running) this.draw(); } else this.layoutStatic();
   };
 
   Carousel.prototype.initGL = function () {
@@ -377,7 +398,7 @@
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     this.fbo = gl.createFramebuffer();
     this.fboTex = this.newTexture();
@@ -441,9 +462,10 @@
     var self = this;
     function done() {
       if (self.destroyed || !img.naturalWidth) return;
+      self.setRatio(it, img.naturalWidth, img.naturalHeight);
       it.builtSide = self.texSide(it);
       it.srcImg = img;
-      var c = downscale(img, img.naturalWidth, img.naturalHeight, it.builtSide);
+      var c = downscale(img, img.naturalWidth, img.naturalHeight, it.builtSide, /\.svg($|[?#])/i.test(img.currentSrc || img.src));
       if (self.upload(it, c, c.width, c.height) && cb) cb();
     }
     if (img.complete && img.naturalWidth) done();
@@ -461,8 +483,8 @@
 
     this.items.forEach(function (it) {
       if (it.type === 'image') {
-        self.renderGenerated(it); // tone while loading
-        self.loadImage(it, it.img);
+        // Nothing is drawn until the image is here: a plate would show through a transparent one.
+        self.loadImage(it, it.img, function () { if (!it.shownAt) { it.shownAt = performance.now(); if (!self.running) self.draw(); } });
       } else if (it.type === 'video') {
         self.renderGenerated(it);
         if (it.poster) {
@@ -503,6 +525,7 @@
     this.videoBox.appendChild(v);
     it.video = v; it.videoFrame = false; it.playing = false;
     var self = this;
+    v.addEventListener('loadedmetadata', function () { if (!self.destroyed) self.setRatio(it, v.videoWidth, v.videoHeight); });
     if ('requestVideoFrameCallback' in v) {
       var onFrame = function () { it.videoFrame = true; if (!self.destroyed) v.requestVideoFrameCallback(onFrame); };
       v.requestVideoFrameCallback(onFrame);
@@ -643,7 +666,8 @@
     var maxDim = 0;
 
     this.items.forEach(function (it) {
-      var a = FORMATS[it.format], s = SIZES[it.size] * unit;
+      var a = it.auto && it.ratio ? it.ratio : FORMATS[it.format], s = SIZES[it.size] * unit;
+      if (it.auto) s *= Math.min(1, LONGEST / Math.max(Math.sqrt(a), 1 / Math.sqrt(a)));
       it.w = s * Math.sqrt(a); it.h = s / Math.sqrt(a);
       it.ext = Math.abs(it.w * dir[0]) + Math.abs(it.h * dir[1]);
       maxDim = Math.max(maxDim, it.w, it.h);
@@ -823,6 +847,7 @@
       var sx = 1, sy = 1;
       if (ta > ca) sx = ca / ta; else sy = ta / ca;
       gl.bindTexture(gl.TEXTURE_2D, it.tex);
+      gl.uniform1f(P.u.uOpacity, it.shownAt && self.running ? clamp((performance.now() - it.shownAt) / FADE, 0, 1) : 1);
       gl.uniform2f(P.u.uCenter, p.x * dpr, p.y * dpr);
       gl.uniform2f(P.u.uSize, w, h);
       gl.uniform1f(P.u.uRot, p.rot);

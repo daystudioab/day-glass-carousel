@@ -74,6 +74,7 @@ DAY Studio AB · [studioday.se](https://studioday.se)
 
 ## Versioner
 
+- **1.4.0** – Nytt format, Följ bilden: kortet får bildens eller videons egna proportioner, så inget beskärs. Bilder med genomskinlig bakgrund (PNG, WebP, SVG) visas utan platta och utan mörk kant. Bilder tonar in när de laddats.
 - **1.3.0** – Bättre flyt på mobil: lägre ritupplösning (1,5x), lättare glaseffekt och automatisk nedväxling av kvaliteten på enheter som inte hänger med.
 - **1.2.1** – Korten har fast ordning i djupled längs bandet och byter inte längre överlappning när de passerar mitten. Nytt val för vilken ände som ligger överst.
 - **1.2.0** – Glitch i bandets ändar: RGB-förskjutning, digitala rutor eller båda, med egna reglage. Uppdatering från GitHub via Sök efter uppdatering i tilläggslistan (kräver att repot är publikt).

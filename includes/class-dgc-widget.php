@@ -236,6 +236,7 @@ class Widget extends Widget_Base {
 				'type'    => Controls_Manager::SELECT,
 				'default' => '4:5',
 				'options' => array(
+					'auto' => 'Följ bilden',
 					'2:3'  => 'Stående 2:3',
 					'3:4'  => 'Stående 3:4',
 					'4:5'  => 'Stående 4:5',
@@ -244,6 +245,7 @@ class Widget extends Widget_Base {
 					'3:2'  => 'Liggande 3:2',
 					'16:9' => 'Liggande 16:9',
 				),
+				'description' => 'Följ bilden: kortet får bildens eller videons egna proportioner, så inget beskärs. Storlek styr fortfarande hur stort kortet är. Textkort får 4:5.',
 			)
 		);
 
@@ -584,6 +586,25 @@ class Widget extends Widget_Base {
 		return ! empty( $media['url'] ) ? $media['url'] : '';
 	}
 
+	/**
+	 * Width divided by height of a media library file, or 0 when it is not known.
+	 */
+	private function media_ratio( $media, $size = '1536x1536' ) {
+		if ( empty( $media['id'] ) ) {
+			return 0;
+		}
+		$id = (int) $media['id'];
+		if ( 'image/svg+xml' === get_post_mime_type( $id ) ) {
+			return 0; // WordPress does not know the size of an SVG: the browser does.
+		}
+		if ( wp_attachment_is( 'video', $id ) ) {
+			$meta = wp_get_attachment_metadata( $id );
+			return ! empty( $meta['width'] ) && ! empty( $meta['height'] ) ? $meta['width'] / $meta['height'] : 0;
+		}
+		$src = wp_get_attachment_image_src( $id, $size );
+		return $src && $src[1] > 1 && $src[2] > 1 ? $src[1] / $src[2] : 0;
+	}
+
 	private function media_alt( $card ) {
 		if ( ! empty( $card['alt'] ) ) {
 			return $card['alt'];
@@ -602,6 +623,12 @@ class Widget extends Widget_Base {
 		$size   = isset( $card['size'] ) ? $card['size'] : 'm';
 		$format = isset( $card['format'] ) ? $card['format'] : '4:5';
 		$attrs  = sprintf( ' data-size="%s" data-format="%s"', esc_attr( $size ), esc_attr( $format ) );
+		if ( 'auto' === $format && in_array( $type, array( 'image', 'video' ), true ) ) {
+			$ratio = $this->media_ratio( isset( $card[ $type ] ) ? $card[ $type ] : array() );
+			if ( $ratio > 0 ) {
+				$attrs .= sprintf( ' data-ratio="%s"', esc_attr( number_format( $ratio, 4, '.', '' ) ) );
+			}
+		}
 
 		if ( 'image' === $type ) {
 			$url = $this->media_url( isset( $card['image'] ) ? $card['image'] : array() );
